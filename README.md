@@ -194,11 +194,17 @@ fallback, and a refusal is recorded as the camera's error.
 A Qwen model that reasons thinks by default at its highest effort, and the reasoning counts toward the output
 tokens: unless thinking is off (the default here) or given room, the answer can be cut off before the JSON. On the
 six cameras of a M4.2 event, Qwen3.8-27B (bf16, tensor parallel on four 96 GB GPUs) took 12 s a camera and about
-550 tokens with thinking off, and 40-130 s and 2.5-9k tokens at `xhigh`. At `xhigh` its severities matched Claude
-Opus 5.5 on all six cameras and it followed the intensity rules (an upper bound when the scene could show effects
-but shows none, the mount's resonance left out); with thinking off it matched two, missing visible shaking. With
-thinking, 3 of 24 answers looped until the token limit (an error for that camera); and neither setting
-returned the people_boxes Claude found in a street view, so check the masking of people before publishing.
+550 tokens with thinking off, and 30-130 s and 2-9k tokens at `xhigh`. At `xhigh` it followed the intensity rules
+(an upper bound when the scene could show effects but shows none, the mount's resonance left out), and its
+severities matched Claude Opus 5.5 on 3 to 6 of the six cameras from one run to the next (sampled, so they vary:
+severity 0 or 1 where only the camera shook); with thinking off it matched two, missing visible shaking. Neither
+setting returned the people_boxes Claude found in a street view, so check the masking of people before publishing.
+
+Serve the model with compact JSON, e.g., vLLM's `--structured-outputs-config '{"backend": "xgrammar",
+"disable_any_whitespace": true}'`. JSON allows any whitespace between its tokens, and with sampling (thinking) the
+model sometimes emits blank lines inside the answer until the token limit: 5 of 32 answers without this setting,
+none of 12 with it. As a safety net, with thinking a cut-off answer is asked again once (`cutoff_retries`), and an
+error is recorded for the camera only if it is cut off again.
 
 Two stages, a cheap model on every camera and a stronger one on those it flags (severity 2 or more, low
 confidence, or an error):

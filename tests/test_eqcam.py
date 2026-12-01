@@ -231,14 +231,17 @@ def test_gemini_schema():
 class StandIn(BaseHTTPRequestHandler):
     """An OpenAI-compatible chat completions server that answers with the example findings"""
     received = []
-    truncated = False                                     # answer as if cut off at max_tokens
+    truncate = 0                                          # the next requests answered as if cut off at max_tokens
 
     def do_POST(self):                                    # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         StandIn.received.append(body)
         content = json.dumps(example_findings(3))
-        choice = {'message': {'content': content[:40]}, 'finish_reason': 'length'} if StandIn.truncated else \
-            {'message': {'content': content}, 'finish_reason': 'stop'}
+        if StandIn.truncate > 0:
+            StandIn.truncate -= 1
+            choice = {'message': {'content': content[:40]}, 'finish_reason': 'length'}
+        else:
+            choice = {'message': {'content': content}, 'finish_reason': 'stop'}
         out = {'model': body['model'], 'usage': {'prompt_tokens': 900, 'completion_tokens': 250},
                'choices': [choice]}
         data = json.dumps(out).encode()
@@ -276,16 +279,31 @@ def test_qwen_thinking():
     assert backends.QwenBackend(thinking='low', max_tokens=8000).request(b'', '')['max_tokens'] == 8000
     with pytest.raises(ValueError):
         backends.QwenBackend(thinking='high')
+
+
+def test_qwen_cutoff_retry():
+    """A cut-off answer is asked again with thinking (once by default), not without it (greedy decoding)"""
     server = HTTPServer(('127.0.0.1', 0), StandIn)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    StandIn.truncated = True
+    url = f'http://127.0.0.1:{server.server_port}/v1'
+
+    def review(truncate, **options):
+        StandIn.truncate, n = truncate, len(StandIn.received)
+        r = backends.QwenBackend(base_url=url, **options).review(b'\xff\xd8jpeg', 'Camera: c')
+        return r, len(StandIn.received) - n
     try:
-        r = backends.QwenBackend(base_url=f'http://127.0.0.1:{server.server_port}/v1', thinking='low').review(
-            b'\xff\xd8jpeg', 'Camera: c')
+        r, calls = review(1, thinking='low')                    # cut off once, then answered
+        assert r.error is None and r.findings['severity'] == 3 and calls == 2
+        assert r.usage == {'input_tokens': 1800, 'output_tokens': 500}
+        r, calls = review(2, thinking='xhigh')                  # cut off on both tries
+        assert r.findings is None and calls == 2 and r.error.startswith('cut off at max_tokens=16384 in 2 tries')
+        r, calls = review(1)                                    # thinking off: no retry
+        assert r.findings is None and calls == 1 and r.error.startswith('cut off at max_tokens=2048 (')
+        r, calls = review(3, thinking='low', cutoff_retries=2)
+        assert r.findings is None and calls == 3
     finally:
-        StandIn.truncated = False
+        StandIn.truncate = 0
         server.shutdown()
-    assert r.findings is None and r.error.startswith('cut off at max_tokens=16384')
 
 
 class FakeBackend:

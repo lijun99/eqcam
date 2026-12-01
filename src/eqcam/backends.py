@@ -205,17 +205,20 @@ class QwenBackend:
     thinking: 'off' (default) asks for the answer directly; 'low', 'medium' or 'xhigh' let a model that reasons
     (Qwen3.5 and later; served with --reasoning-parser qwen3) think first at that reasoning effort, with Qwen's
     sampling for thinking (temperature 1.0, top_p 0.95, top_k 20) instead of greedy decoding. The reasoning counts
-    toward max_tokens: by default 2048 without thinking and 16384 with it, and the timeout 300 s and 900 s."""
+    toward max_tokens: by default 2048 without thinking and 16384 with it, and the timeout 300 s and 900 s.
+    A sampled answer can loop until max_tokens; with thinking, such a cut-off answer is asked again up to
+    cutoff_retries times (greedy decoding without thinking would repeat it)."""
 
     name = 'qwen'
     THINKING = ('off', 'low', 'medium', 'xhigh')
 
     def __init__(self, model='Qwen/Qwen3-VL-8B-Instruct', base_url=None, api_key=None, thinking='off',
-                 max_tokens=None, timeout=None, tries=4):
+                 max_tokens=None, timeout=None, tries=4, cutoff_retries=1):
         if thinking not in self.THINKING:
             raise ValueError(f'thinking must be one of {", ".join(self.THINKING)}, not {thinking!r}')
         think = thinking != 'off'
         self.model, self.thinking, self.tries = model, thinking, tries
+        self.cutoff_retries = cutoff_retries if think else 0
         self.max_tokens = max_tokens or (16384 if think else 2048)
         self.timeout = timeout or (900.0 if think else 300.0)
         self.url = (base_url or os.environ.get('EQCAM_QWEN_URL', 'http://localhost:8000/v1')).rstrip('/')
@@ -252,16 +255,21 @@ class QwenBackend:
         def retryable(err):
             return (isinstance(err, urllib.error.HTTPError) and err.code in (429, 500, 502, 503, 504)) or \
                 isinstance(err, (urllib.error.URLError, TimeoutError)) and not isinstance(err, urllib.error.HTTPError)
-        try:
-            out = with_retries(call, self.tries, retryable=retryable)
-        except Exception as err:                              # noqa: BLE001 - recorded with the camera
-            return Result(None, self.model, error=f'{type(err).__name__}: {err}')
-        usage = out.get('usage') or {}
-        usage = dict(input_tokens=usage.get('prompt_tokens'), output_tokens=usage.get('completion_tokens'))
-        choice = out['choices'][0]
-        result = finish(out.get('model', self.model), choice['message'].get('content') or '', usage)
-        if result.error and choice.get('finish_reason') == 'length':
-            result.error = f'cut off at max_tokens={self.max_tokens} (reasoning counts toward it): {result.error}'
+        usage = dict(input_tokens=0, output_tokens=0)          # summed over the tries
+        for attempt in range(1 + self.cutoff_retries):
+            try:
+                out = with_retries(call, self.tries, retryable=retryable)
+            except Exception as err:                          # noqa: BLE001 - recorded with the camera
+                return Result(None, self.model, usage if attempt else {}, f'{type(err).__name__}: {err}')
+            used = out.get('usage') or {}
+            usage['input_tokens'] += used.get('prompt_tokens') or 0
+            usage['output_tokens'] += used.get('completion_tokens') or 0
+            choice = out['choices'][0]
+            result = finish(out.get('model', self.model), choice['message'].get('content') or '', dict(usage))
+            if not (result.error and choice.get('finish_reason') == 'length'):
+                return result
+        tries = f' in {attempt + 1} tries' if attempt else ''
+        result.error = f'cut off at max_tokens={self.max_tokens}{tries} (reasoning counts toward it): {result.error}'
         return result
 
 
