@@ -51,6 +51,9 @@ def add_backend_args(p):
     p.add_argument('--location', help='gemini: the Vertex AI location (default global)')
     p.add_argument('--base-url', help='qwen: the OpenAI-compatible server (default: $EQCAM_QWEN_URL or '
                    'http://localhost:8000/v1)')
+    p.add_argument('--thinking', choices=['off', 'low', 'medium', 'xhigh'], help='qwen: answer directly (off, '
+                   'the default) or reason first at this effort (Qwen3.5 and later; slower, 2-6k tokens a camera '
+                   'at xhigh)')
     p.add_argument('--workers', type=int, default=8, help='requests in parallel (default: %(default)s)')
     p.add_argument('--stage', default='review', help='the name of this review stage (default: %(default)s)')
     p.add_argument('--escalate-from', help='review only the cameras this earlier stage flagged')
@@ -61,7 +64,8 @@ def add_backend_args(p):
 
 def backend_from(args, model=None):
     return make_backend(args.backend, model=model or args.model, platform=args.platform, effort=args.effort,
-                        project=args.project, region=args.region, location=args.location, base_url=args.base_url)
+                        project=args.project, region=args.region, location=args.location, base_url=args.base_url,
+                        thinking=args.thinking)
 
 
 def main(argv=None):

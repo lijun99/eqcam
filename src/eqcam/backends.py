@@ -3,7 +3,8 @@ findings as a dict following eqcam.schema.FINDINGS_SCHEMA
 
   claude   Claude through the Anthropic API, or through Google Vertex AI (platform="vertex")
   gemini   Gemini through Google Vertex AI
-  qwen     Qwen3-VL (or another open model) behind an OpenAI-compatible server, e.g., vLLM
+  qwen     Qwen3-VL, Qwen3.5+ (or another open model) behind an OpenAI-compatible server, e.g., vLLM;
+           thinking off or at a reasoning effort
 
 The SDKs are imported only by the backend that needs them (pip install "eqcam[claude]", "eqcam[gemini]").
 """
@@ -199,21 +200,37 @@ class GeminiBackend:
 class QwenBackend:
     """An open vision-language model (default Qwen3-VL) behind an OpenAI-compatible chat completions server,
     such as vLLM (vllm serve Qwen/Qwen3-VL-8B-Instruct); the JSON is constrained by the server's guided
-    decoding (response_format json_schema)"""
+    decoding (response_format json_schema)
+
+    thinking: 'off' (default) asks for the answer directly; 'low', 'medium' or 'xhigh' let a model that reasons
+    (Qwen3.5 and later; served with --reasoning-parser qwen3) think first at that reasoning effort, with Qwen's
+    sampling for thinking (temperature 1.0, top_p 0.95, top_k 20) instead of greedy decoding. The reasoning counts
+    toward max_tokens: by default 2048 without thinking and 16384 with it, and the timeout 300 s and 900 s."""
 
     name = 'qwen'
+    THINKING = ('off', 'low', 'medium', 'xhigh')
 
-    def __init__(self, model='Qwen/Qwen3-VL-8B-Instruct', base_url=None, api_key=None, max_tokens=2048,
-                 timeout=300.0, tries=4):
-        self.model, self.max_tokens, self.timeout, self.tries = model, max_tokens, timeout, tries
+    def __init__(self, model='Qwen/Qwen3-VL-8B-Instruct', base_url=None, api_key=None, thinking='off',
+                 max_tokens=None, timeout=None, tries=4):
+        if thinking not in self.THINKING:
+            raise ValueError(f'thinking must be one of {", ".join(self.THINKING)}, not {thinking!r}')
+        think = thinking != 'off'
+        self.model, self.thinking, self.tries = model, thinking, tries
+        self.max_tokens = max_tokens or (16384 if think else 2048)
+        self.timeout = timeout or (900.0 if think else 300.0)
         self.url = (base_url or os.environ.get('EQCAM_QWEN_URL', 'http://localhost:8000/v1')).rstrip('/')
         self.api_key = api_key or os.environ.get('EQCAM_QWEN_API_KEY')
 
     def request(self, image, text):
         """The body of the chat completions call"""
         data_url = 'data:image/jpeg;base64,' + base64.standard_b64encode(image).decode()
+        if self.thinking == 'off':
+            sampling = {'temperature': 0, 'chat_template_kwargs': {'enable_thinking': False}}
+        else:
+            sampling = {'temperature': 1.0, 'top_p': 0.95, 'top_k': 20, 'reasoning_effort': self.thinking,
+                        'chat_template_kwargs': {'enable_thinking': True}}
         return {
-            'model': self.model, 'max_tokens': self.max_tokens, 'temperature': 0,
+            'model': self.model, 'max_tokens': self.max_tokens, **sampling,
             'messages': [{'role': 'system', 'content': SYSTEM_PROMPT},
                          {'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': data_url}},
                                                       {'type': 'text', 'text': text}]}],
@@ -241,8 +258,11 @@ class QwenBackend:
             return Result(None, self.model, error=f'{type(err).__name__}: {err}')
         usage = out.get('usage') or {}
         usage = dict(input_tokens=usage.get('prompt_tokens'), output_tokens=usage.get('completion_tokens'))
-        text = out['choices'][0]['message'].get('content') or ''
-        return finish(out.get('model', self.model), text, usage)
+        choice = out['choices'][0]
+        result = finish(out.get('model', self.model), choice['message'].get('content') or '', usage)
+        if result.error and choice.get('finish_reason') == 'length':
+            result.error = f'cut off at max_tokens={self.max_tokens} (reasoning counts toward it): {result.error}'
+        return result
 
 
 BACKENDS = {'claude': ClaudeBackend, 'gemini': GeminiBackend, 'qwen': QwenBackend}

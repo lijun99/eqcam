@@ -58,6 +58,7 @@ eqcam review --out runs/<id> --backend claude --stage final --escalate-from scre
 eqcam review --out runs/<id> --backend claude --platform vertex --project <gcp-project>
 eqcam review --out runs/<id> --backend gemini --project <gcp-project>
 eqcam review --out runs/<id> --backend qwen --base-url http://<gpu-host>:8000/v1
+eqcam review --out runs/<id> --backend qwen --model Qwen/Qwen3.8-27B --thinking xhigh   # reasons first: slower, more careful
 ```
 
 **b. In this session** (no API key, testing, or a few cameras). Read the instructions once:

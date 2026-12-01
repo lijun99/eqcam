@@ -184,12 +184,21 @@ results published as a static site), see [examples/event_pipeline](examples/even
 |---|---|---|
 | `claude` | `claude-opus-5-5` | Anthropic API: `ANTHROPIC_API_KEY` (or an `ant auth login` profile). Vertex AI: `--platform vertex --project P [--region global]`, Google Application Default Credentials. `--effort low/medium/high` |
 | `gemini` | `gemini-2.5-flash` | Vertex AI: `--project P [--location global]`, Application Default Credentials. Check the current Gemini model names |
-| `qwen` | `Qwen/Qwen3-VL-8B-Instruct` | an OpenAI-compatible server with guided JSON decoding, e.g., `vllm serve Qwen/Qwen3-VL-8B-Instruct`; `--base-url` or `EQCAM_QWEN_URL`, optional `EQCAM_QWEN_API_KEY` |
+| `qwen` | `Qwen/Qwen3-VL-8B-Instruct` | an OpenAI-compatible server with guided JSON decoding, e.g., `vllm serve Qwen/Qwen3-VL-8B-Instruct`; `--base-url` or `EQCAM_QWEN_URL`, optional `EQCAM_QWEN_API_KEY`. `--thinking off/low/medium/xhigh` for the models that reason (Qwen3.5 and later, served with `--reasoning-parser qwen3`): off (default) answers directly; the others think first at that effort, with Qwen's sampling for thinking and room for the reasoning (16k tokens, 900 s) |
 
 All backends get the same instructions and JSON schema (`src/eqcam/schema.py`), and their findings are checked
 against it. On the Anthropic API, refusals by Claude Opus 5.5 (and the other models that support it) fall back
 server-side to Anthropic's default fallback model (`fallbacks: "default"`); Vertex AI has no server-side
 fallback, and a refusal is recorded as the camera's error.
+
+A Qwen model that reasons thinks by default at its highest effort, and the reasoning counts toward the output
+tokens: unless thinking is off (the default here) or given room, the answer can be cut off before the JSON. On the
+six cameras of a M4.2 event, Qwen3.8-27B (bf16, tensor parallel on four 96 GB GPUs) took 12 s a camera and about
+550 tokens with thinking off, and 40-130 s and 2.5-9k tokens at `xhigh`. At `xhigh` its severities matched Claude
+Opus 5.5 on all six cameras and it followed the intensity rules (an upper bound when the scene could show effects
+but shows none, the mount's resonance left out); with thinking off it matched two, missing visible shaking. With
+thinking, 3 of 24 answers looped until the token limit (an error for that camera); and neither setting
+returned the people_boxes Claude found in a street view, so check the masking of people before publishing.
 
 Two stages, a cheap model on every camera and a stronger one on those it flags (severity 2 or more, low
 confidence, or an error):

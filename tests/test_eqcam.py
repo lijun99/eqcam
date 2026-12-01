@@ -231,12 +231,16 @@ def test_gemini_schema():
 class StandIn(BaseHTTPRequestHandler):
     """An OpenAI-compatible chat completions server that answers with the example findings"""
     received = []
+    truncated = False                                     # answer as if cut off at max_tokens
 
     def do_POST(self):                                    # noqa: N802
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         StandIn.received.append(body)
+        content = json.dumps(example_findings(3))
+        choice = {'message': {'content': content[:40]}, 'finish_reason': 'length'} if StandIn.truncated else \
+            {'message': {'content': content}, 'finish_reason': 'stop'}
         out = {'model': body['model'], 'usage': {'prompt_tokens': 900, 'completion_tokens': 250},
-               'choices': [{'message': {'content': json.dumps(example_findings(3))}}]}
+               'choices': [choice]}
         data = json.dumps(out).encode()
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
@@ -260,6 +264,28 @@ def test_qwen_backend():
     body = StandIn.received[-1]
     assert body['response_format']['json_schema']['schema'] is not None
     assert body['messages'][1]['content'][0]['image_url']['url'].startswith('data:image/jpeg;base64,')
+    assert body['temperature'] == 0 and body['max_tokens'] == 2048
+    assert body['chat_template_kwargs'] == {'enable_thinking': False} and 'reasoning_effort' not in body
+
+
+def test_qwen_thinking():
+    b = backends.QwenBackend(thinking='xhigh')
+    body = b.request(b'\xff\xd8jpeg', 'Camera: c')
+    assert body['reasoning_effort'] == 'xhigh' and body['chat_template_kwargs'] == {'enable_thinking': True}
+    assert body['temperature'] == 1.0 and body['max_tokens'] == 16384 and b.timeout == 900
+    assert backends.QwenBackend(thinking='low', max_tokens=8000).request(b'', '')['max_tokens'] == 8000
+    with pytest.raises(ValueError):
+        backends.QwenBackend(thinking='high')
+    server = HTTPServer(('127.0.0.1', 0), StandIn)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    StandIn.truncated = True
+    try:
+        r = backends.QwenBackend(base_url=f'http://127.0.0.1:{server.server_port}/v1', thinking='low').review(
+            b'\xff\xd8jpeg', 'Camera: c')
+    finally:
+        StandIn.truncated = False
+        server.shutdown()
+    assert r.findings is None and r.error.startswith('cut off at max_tokens=16384')
 
 
 class FakeBackend:
