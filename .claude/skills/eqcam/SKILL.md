@@ -23,7 +23,8 @@ ffprobe; the API backends also need `pip install "eqcam[claude]"` or `"eqcam[gem
   event folder of an alert-triggered recorder (`<event_id>_sites_map.txt`, `labeled/*.mp4`),
   `examples/event_folder_inputs.py <folder> --out runs/<event_id> --max-km <km>` writes both files (event.json
   from the USGS catalog). With many or large videos, run `prepare` on the host that holds them and copy only the
-  run folder (README, "On the video host").
+  run folder (README, "On the video host"). For many events, `examples/event_pipeline/` runs the whole
+  chain on that host (its README).
 
 ## 1. Prepare
 

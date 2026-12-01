@@ -175,6 +175,9 @@ The labeled videos carry a running timer in a corner, a small patch that changes
 reviewers it is not part of the scene. `video_url` must point to where viewers can open the videos (a public folder), not to a
 folder that needs a login.
 
+For many events at once (the review by Claude Code on the video host, the wall time of every step, and the
+results published as a static site), see [examples/event_pipeline](examples/event_pipeline/README.md).
+
 ## Backends
 
 | `--backend` | Model (default) | Credentials and options |
