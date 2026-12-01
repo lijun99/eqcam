@@ -131,6 +131,50 @@ the maps, refresh the demo: `python examples/demo.py --out <folder>`, then copy 
 (the event page, e.g., USGS: the magnitude and location may be revised after the alert). The epicenter's popup
 on every map shows them, with the link.
 
+### On the video host
+
+The videos of an event can be several GB to tens of GB (e.g., 240 cameras, 20 GB), while the run folder that
+`prepare` writes (the motion, the frames, the tiles) is about 1 MB per camera. So run `prepare` where the videos
+are, on the host that records them, and review anywhere. When the recorder writes one folder per event
+(`<event_id>_sites_map.txt`, `<event_id>_map_cameras.txt`, `labeled/*.mp4`; see the docstring of
+`examples/event_folder_inputs.py`):
+
+```bash
+# once, on the video host (Python >= 3.10, ffmpeg and ffprobe on the PATH)
+git clone https://github.com/lijun99/eqcam && cd eqcam
+python3 -m venv .venv && .venv/bin/pip install -e ".[claude]"     # [claude] only for the API review
+
+# per event
+EV=/path/to/Events/<event_id>                                       # the recorder's event folder
+.venv/bin/python examples/event_folder_inputs.py $EV --out runs/<event_id> --max-km 30 \
+    --url-base https://<video-host>/<public-path>/<event_id>/labeled  # optional: video_url for the map
+.venv/bin/eqcam prepare --cameras runs/<event_id>/videos.csv --videos $EV/labeled \
+    --event runs/<event_id>/event.json --out runs/<event_id>/run
+```
+
+`--max-km` keeps the cameras within that epicentral distance (Epi_km of the sites map); `event.json` comes from the
+USGS catalog when the event is in it (check it again before publishing). `prepare` takes about 10-15 s of CPU per
+camera-minute of video, on all cores (e.g., 70 cameras of 2-3 min, 11 min on 16 cores). Then either:
+
+- **review on the host** with an API backend (needs the key and outbound HTTPS there; frames showing people go to
+  the provider), and `report`:
+  ```bash
+  export ANTHROPIC_API_KEY=...
+  .venv/bin/eqcam review --out runs/<event_id>/run --backend claude
+  .venv/bin/eqcam report --out runs/<event_id>/run [--vibration]
+  ```
+- or **copy the run folder** (not the videos) to a workstation and review it there, with a backend or in a Claude
+  Code session (see [Testing with the Claude Code skill](#testing-with-the-claude-code-skill)), then `report`
+  there:
+  ```bash
+  rsync -a <video-host>:eqcam/runs/<event_id>/ runs/<event_id>/
+  ```
+  `report --vibration` decodes the videos again: run it on the host, or copy the videos too.
+
+The labeled videos carry a running timer in a corner, a small patch that changes in every frame: tell the
+reviewers it is not part of the scene. `video_url` must point to where viewers can open the videos (a public folder), not to a
+folder that needs a login.
+
 ## Backends
 
 | `--backend` | Model (default) | Credentials and options |

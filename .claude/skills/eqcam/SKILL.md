@@ -19,7 +19,11 @@ ffprobe; the API backends also need `pip install "eqcam[claude]"` or `"eqcam[gem
   optionally `magnitude_type`, `note` and `url` (the event page, e.g., USGS). The alert's first magnitude is often
   revised: when the event is in a catalog, set `url` and use the catalog's magnitude (check it again before
   republishing).
-- If the server's list has another layout, write a small conversion to this CSV. Never modify the videos.
+- If the server's list has another layout, write a small conversion to this CSV. Never modify the videos. For an
+  event folder of an alert-triggered recorder (`<event_id>_sites_map.txt`, `labeled/*.mp4`),
+  `examples/event_folder_inputs.py <folder> --out runs/<event_id> --max-km <km>` writes both files (event.json
+  from the USGS catalog). With many or large videos, run `prepare` on the host that holds them and copy only the
+  run folder (README, "On the video host").
 
 ## 1. Prepare
 
