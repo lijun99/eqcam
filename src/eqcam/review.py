@@ -22,6 +22,15 @@ def findings_path(out, stage, camera_id):
     return os.path.join(out, 'findings', stage, f'{camera_id}.json')
 
 
+def unmasked(out, rel):
+    """The path of a prepared image (the tile or a frame, relative to out) with the people as filmed: once eqcam
+    report has blurred them in place (eqcam.mask), the copy prepare made is in original/ next to it. A review must
+    see the people (their reactions are findings, and its boxes replace the earlier ones); only what is published
+    is blurred."""
+    orig = os.path.join(out, os.path.dirname(rel), 'original', os.path.basename(rel))
+    return orig if os.path.exists(orig) else os.path.join(out, rel)
+
+
 def load_record(out, stage, camera_id):
     path = findings_path(out, stage, camera_id)
     if not os.path.exists(path):
@@ -55,7 +64,7 @@ def select_tasks(out, stage, only=None, escalate_from=None, min_severity=2, over
 
 
 def review_one(backend, out, stage, task):
-    with open(os.path.join(out, task['tile']), 'rb') as f:
+    with open(unmasked(out, task['tile']), 'rb') as f:              # not the blurred tile
         image = f.read()
     t0 = time.monotonic()
     result = backend.review(image, user_text(task))

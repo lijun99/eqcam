@@ -197,8 +197,9 @@ six cameras of a M4.2 event, Qwen3.8-27B (bf16, tensor parallel on four 96 GB GP
 550 tokens with thinking off, and 30-130 s and 2-9k tokens at `xhigh`. At `xhigh` it followed the intensity rules
 (an upper bound when the scene could show effects but shows none, the mount's resonance left out), and its
 severities matched Claude Opus 5.5 on 3 to 6 of the six cameras from one run to the next (sampled, so they vary:
-severity 0 or 1 where only the camera shook); with thinking off it matched two, missing visible shaking. Neither
-setting returned the people_boxes Claude found in a street view, so check the masking of people before publishing.
+severity 0 or 1 where only the camera shook); with thinking off it matched two, missing visible shaking. In a
+street view it described the people but put their people_boxes beside them, and it missed small pedestrians at
+night; its own grounding format (bbox_2d) on the full frames boxed them closely.
 
 Serve the model with compact JSON, e.g., vLLM's `--structured-outputs-config '{"backend": "xgrammar",
 "disable_any_whitespace": true}'`. JSON allows any whitespace between its tokens, and with sampling (thinking) the
@@ -330,8 +331,11 @@ no linear model fit the waveform (at most 11 % of its variance). That camera is 
 **People are blurred** before the frames are published or shared: the review returns `people_boxes` (a box around
 every person or group, 0-1000 of the tile) with its findings, at no extra cost, and `eqcam report` pixelates and
 blurs those boxes in the tile and, through the tile layout saved by prepare, in the full frames (Pillow only;
-`--no-mask` to skip). The originals stay in `cameras/<id>/original/`. The boxes are as good as the model's
-localization: they are padded, and a review that misses a person leaves them visible.
+`--no-mask` to skip). The originals stay in `cameras/<id>/original/`, and a review after the report (another
+stage or backend, `--overwrite`) reads them, not the blurred tile: the reactions of people are findings, and its
+boxes replace the earlier ones. The boxes are as good as the model's localization: they are padded, and a review
+that misses a person leaves them visible. Qwen3.8-27B boxes people poorly in this schema (beside the people, or
+missing small ones), so check its masking before publishing.
 
 `map.html` opens from the disk in a browser (it needs internet for the basemap and Leaflet). Its basemaps are
 USGS The National Map (Topo and Imagery; US only; the default for US events) and CARTO Light (worldwide). It does

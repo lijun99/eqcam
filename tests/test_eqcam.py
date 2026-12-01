@@ -403,6 +403,17 @@ def test_mask_people(prepared, tmp_path):
     box = (slice(int((144 - y0) * fy), int((216 - y0) * fy)), slice(int((160 - x0) * fx), int((320 - x0) * fx)))
     assert np.abs(before1 - before0)[box].mean() > 5 and np.abs(before1 - before0)[-50:, -50:].mean() < 1
     assert os.path.exists(os.path.join(out, 'cameras', 'cam1', 'original', 'tile.jpg'))
+    seen = {}
+
+    class Seeing(FakeBackend):
+        def review(self, image, text):
+            seen['tile'] = image
+            return super().review(image, text)
+    review.review(out, Seeing(0), stage='again', only=['cam1'], workers=1)          # a review after the report
+    with open(os.path.join(orig, 'tile.jpg'), 'rb') as f:
+        assert seen['tile'] == f.read()                                             # sees the people, not the blur
+    assert review.unmasked(out, m['frames']['before']['file']) == os.path.join(orig, 'before.jpg')
+    assert review.unmasked(out, m['frames']['before']['file']) != before_path
     rec['findings']['people_boxes'] = []                                              # a new review: no people
     with open(os.path.join(out, 'findings', 'review', 'cam1.json'), 'w') as f:
         json.dump(rec, f)

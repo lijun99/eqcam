@@ -66,7 +66,9 @@ eqcam review --out runs/<id> --backend qwen --model Qwen/Qwen3.8-27B --thinking 
 high priority first:
 
 1. Read `cameras/<id>/tile.jpg`, and the task's `motion_text`. Read the full frames (`frames`) when something
-   is small or ambiguous, and `motion.png` when the timing matters.
+   is small or ambiguous, and `motion.png` when the timing matters. If `cameras/<id>/original/` exists, the run
+   was already reported and the people are blurred in place: read the tile and frames from `original/` instead
+   (the reactions of people are findings, and the new boxes replace the old ones).
 2. Write `runs/<id>/findings/review/<camera_id>.json`:
    ```json
    {"camera_id": "...", "stage": "review", "reviewed_by": "claude-code", "model": "<your model id>",
