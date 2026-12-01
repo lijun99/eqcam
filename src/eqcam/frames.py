@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 
@@ -746,6 +747,13 @@ def prepare_camera(cam, videos, outdir, event, motion_fps=15.0, motion_width=320
     m['priority'] = 'high' if alarm else ('normal' if strong else 'low')
     return m
 
+def short_error(err):
+    """The error of a camera for its flags, with file names only: the folders of the machine that made the run (the
+    videos, the output) would otherwise end up in the survey and the maps that are published"""
+    text = re.sub(r"/(?:[^\s'\"/]*/)+([^\s'\"/,\])]*)", r"\1", str(err))
+    return f'{type(err).__name__}: {text}'
+
+
 def prepare(cameras_csv, videos, out, event_json=None, only=None, **options):
     """Prepare every camera; writes OUT/metrics.json, OUT/tasks.json and OUT/event.json"""
     event = {}
@@ -764,7 +772,7 @@ def prepare(cameras_csv, videos, out, event_json=None, only=None, **options):
             m = prepare_camera(cam, videos, out, event, **options)
         except (subprocess.CalledProcessError, ValueError, IndexError, OSError) as err:
             m = dict(camera_id=cam['camera_id'], name=cam.get('name', ''), lat=cam.get('lat'), lon=cam.get('lon'),
-                     view=cam.get('view', ''), flags=[f'error: {type(err).__name__}: {err}'], priority='high')
+                     view=cam.get('view', ''), flags=[f'error: {short_error(err)}'], priority='high')
         m['motion_text'] = motion_text(m)
         m['motion_items'] = motion_items(m)
         metrics.append(m)
