@@ -18,9 +18,11 @@ MAINSHOCK_UTC=                   # optional, e.g. 2026-01-01T00:00:00Z: the prom
 CLAUDE=claude
 CLAUDE_MODEL=claude-opus-5-5
 
-# Links to the videos on the maps (optional): VIDEO_BASE/<event_id>/labeled/<file>; the web folder must hold the
-# same file names. Leave empty for no links.
+# Links to the videos on the maps (optional): VIDEO_BASE/<event_id>/labeled/<file>. Leave empty for no links.
 VIDEO_BASE=
+# The local folder served at VIDEO_BASE (optional): the links then use its file names, matched by camera number
+# (its names can place the distance differently). Empty: the web copy must use the names of $EVENTS.
+VIDEO_WEB=
 
 # Publishing: a copy of the eqcam_events site (scripts/add_event.py, about.html; https://github.com/lijun99/eqcam_events)
 SITE=/path/to/site

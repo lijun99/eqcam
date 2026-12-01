@@ -9,7 +9,7 @@ for eid in "${events[@]}"; do
   r=$WORK/runs/$eid
   m=$(python3 -c "import json; print(json.load(open('$r/run/event.json')).get('magnitude', 0))")
   python3 -c "import sys; sys.exit(float('$m') < float('$MIN_MAG'))" || { echo "$eid: M$m below $MIN_MAG, skipped"; continue; }
-  [ -n "$VIDEO_BASE" ] && $PY $PIPE/add_video_urls.py $r "$VIDEO_BASE"
+  [ -n "$VIDEO_BASE" ] && $PY $PIPE/add_video_urls.py $r "$VIDEO_BASE" "$VIDEO_WEB"
   N=$(ls $r/run/findings/review | wc -l) $PIPE/timed.sh $eid report $EQ report --out $r/run --vibration
 done
 echo "$(date -u +%FT%TZ) all reports done"

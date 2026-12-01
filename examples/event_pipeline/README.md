@@ -24,7 +24,7 @@ python3 -m venv .venv && .venv/bin/pip install -e .
 git clone https://github.com/lijun99/eqcam_events /path/to/site     # the site: scripts/add_event.py, about.html
 
 mkdir -p /path/to/work && cp examples/event_pipeline/config.example.sh /path/to/work/config.sh
-# edit config.sh: EVENTS, WORK, EQCAM, SITE, MIN_MAG, TZ_NAME, VIDEO_BASE ...
+# edit config.sh: EVENTS, WORK, EQCAM, SITE, MIN_MAG, TZ_NAME, VIDEO_BASE, VIDEO_WEB ...
 ```
 
 For the review, install [Claude Code](https://code.claude.com) on the same host and log in once in a terminal
@@ -61,8 +61,11 @@ events), so it can be run again after an interruption.
   3-4 million input tokens (mostly cached reads) plus about 100,000 output tokens per event of 25-30 cameras;
   `timing.csv` records them per event. Try one event first and check the usage.
 - **Video links:** with `VIDEO_BASE`, the maps link each camera's video at `VIDEO_BASE/<event_id>/labeled/<file>`.
-  The web folder must serve the videos under the same file names as `$EVENTS/<event_id>/labeled`; links behind a
-  login work for those who have it.
+  With `VIDEO_WEB` (the local folder served at `VIDEO_BASE`), `<file>` is the name in the web copy, matched by the
+  camera number and the rest of the name, so the copy can place the distance differently (`<km>km_####_...` or
+  `####_<km>km_...`); a camera missing from it is linked under its own name, valid once the file is copied there.
+  Without `VIDEO_WEB`, the web copy must use the names of `$EVENTS/<event_id>/labeled`. Links behind a login work
+  for those who have it. After the web copy changes, run `report_all.sh` again for the new links.
 
 ## Work folder
 
