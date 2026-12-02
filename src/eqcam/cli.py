@@ -86,7 +86,7 @@ def main(argv=None):
     o.add_argument('--stages', nargs='+', default=['final', 'review', 'screen'],
                    help='the stages to take the findings from, in order of preference (default: %(default)s)')
     o.add_argument('--no-mask', action='store_true', help='do not blur the people in the tiles and frames '
-                   '(from the people_boxes of the review)')
+                   '(blurred by default, from the people_boxes of the review; an earlier blurring is undone)')
     o.add_argument('--vibration', action='store_true', help='also the vibration of the cameras and of the objects in '
                    'their views, for scientific use: vibration.html, figures per camera (decodes the videos again)')
     c = sub.add_parser('calibrate', help='a catalog of the cameras from clips recorded outside events')
@@ -117,7 +117,8 @@ def main(argv=None):
     add_prepare_args(a)
     a.add_argument('--out', required=True)
     add_backend_args(a)
-    a.add_argument('--no-mask', action='store_true', help='do not blur the people in the tiles and frames')
+    a.add_argument('--no-mask', action='store_true', help='do not blur the people in the tiles and frames '
+                   '(blurred by default)')
     a.add_argument('--vibration', action='store_true', help='also the vibration analysis (vibration.html)')
     a.add_argument('--escalate-model', help='a second model for the cameras the first one flags (stage final)')
     args = parser.parse_args(argv)

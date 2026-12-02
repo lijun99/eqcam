@@ -71,7 +71,7 @@ eqcam run --cameras videos.csv --videos <folder> --event event.json --out runs/E
 | `--overwrite` | review, run | review again the cameras that have findings (otherwise they are skipped, so a run can resume) |
 | `--escalate-model` | run | a second model for the flagged cameras (stage `final`) |
 | `--stages` | report | the stages to take the findings from, in order (final, review, screen) |
-| `--no-mask` | report, run | do not blur the people |
+| `--no-mask` | report, run | do not blur the people (blurred by default; undoes an earlier blurring) |
 | `--vibration` | report, run | the vibration and the P and S arrivals, for scientific use |
 
 `eqcam validate --out runs/E --stage review` checks findings written by hand or in a Claude Code session. Outside
@@ -330,12 +330,14 @@ no linear model fit the waveform (at most 11 % of its variance). That camera is 
 
 **People are blurred** before the frames are published or shared: the review returns `people_boxes` (a box around
 every person or group, 0-1000 of the tile) with its findings, at no extra cost, and `eqcam report` pixelates and
-blurs those boxes in the tile and, through the tile layout saved by prepare, in the full frames (Pillow only;
-`--no-mask` to skip). The originals stay in `cameras/<id>/original/`, and a review after the report (another
-stage or backend, `--overwrite`) reads them, not the blurred tile: the reactions of people are findings, and its
-boxes replace the earlier ones. The boxes are as good as the model's localization: they are padded, and a review
-that misses a person leaves them visible. Qwen3.8-27B boxes people poorly in this schema (beside the people, or
-missing small ones), so check its masking before publishing.
+blurs those boxes in the tile and, through the tile layout saved by prepare, in the full frames (Pillow only).
+Masking is on by default; `--no-mask` skips it and puts back the frames of an earlier masking as filmed, for
+internal use only (`people_blurred` is then empty in `survey.json`). The originals stay in
+`cameras/<id>/original/`, and a review after the report (another stage or backend, `--overwrite`) reads them, not
+the blurred tile: the reactions of people are findings, and its boxes replace the earlier ones. The boxes are as
+good as the model's localization: they are padded, and a review that misses a person leaves them visible.
+Qwen3.8-27B boxes people poorly in this schema (beside the people, or missing small ones), so check its masking
+before publishing.
 
 `map.html` opens from the disk in a browser (it needs internet for the basemap and Leaflet). Its basemaps are
 USGS The National Map (Topo and Imagery; US only; the default for US events) and CARTO Light (worldwide). It does

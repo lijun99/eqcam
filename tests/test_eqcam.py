@@ -375,7 +375,7 @@ def test_motion_items():
 
 def test_mask_people(prepared, tmp_path):
     """The boxes of the review blurred in the tile and the mapped part of the frame; the originals kept, and
-    restored when the boxes are gone"""
+    restored when the boxes are gone or masking is off"""
     out = str(tmp_path / 'run')
     shutil.copytree(prepared, out)
     shutil.rmtree(os.path.join(out, 'findings'), ignore_errors=True)                 # other tests reviewed it
@@ -419,6 +419,15 @@ def test_mask_people(prepared, tmp_path):
         json.dump(rec, f)
     mask.mask_run(out)
     assert np.abs(np.asarray(Image.open(tile_path).convert('L'), float) - tile0).mean() < 1
+    rec['findings']['people_boxes'] = [{'x_min': 100, 'y_min': 100, 'x_max': 300, 'y_max': 400}]
+    with open(os.path.join(out, 'findings', 'review', 'cam1.json'), 'w') as f:
+        json.dump(rec, f)
+    mask.mask_run(out)
+    assert np.abs(np.asarray(Image.open(tile_path).convert('L'), float) - tile0)[inside].mean() > 5
+    assert 'cam1' in mask.unmask_run(out)                                           # --no-mask after a masking
+    assert np.abs(np.asarray(Image.open(tile_path).convert('L'), float) - tile0).mean() < 1
+    assert np.abs(np.asarray(Image.open(before_path).convert('L'), float) - before0).mean() < 1
+    assert not os.path.exists(orig) and mask.unmask_run(out) == []
 
 
 def test_mount_response():

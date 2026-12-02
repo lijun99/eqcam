@@ -11,7 +11,7 @@ import matplotlib
 import numpy as np
 
 from .frames import motion_items
-from .mask import mask_run
+from .mask import mask_run, unmask_run
 from .review import load_record
 from .schema import DETECTIONS, SEVERITY_NAMES
 
@@ -385,12 +385,17 @@ def map_png(rows, event, out):
 
 
 def report(out, stages=('final', 'review', 'screen'), mask=True, vibration=False):
-    """The table and the maps; first, unless mask is False, the people blurred in the tiles and frames from the
-    boxes of the review (eqcam.mask); with vibration, the vibration of the cameras and of the objects in their
-    views, for scientific use (eqcam.vibration: vibration.html, and the figures linked from the map)"""
+    """The table and the maps; first the people blurred in the tiles and frames from the boxes of the review
+    (eqcam.mask), or with mask False the frames as filmed (an earlier masking undone); with vibration, the
+    vibration of the cameras and of the objects in their views, for scientific use (eqcam.vibration:
+    vibration.html, and the figures linked from the map)"""
     with open(os.path.join(out, 'event.json')) as f:
         event = json.load(f)
-    blurred = mask_run(out, stages) if mask else {}
+    if mask:
+        blurred = mask_run(out, stages)
+    else:
+        unmask_run(out)
+        blurred = {}
     rows = merge(out, stages)
     for r in rows:
         r['people_blurred'] = blurred.get(r['camera_id'])

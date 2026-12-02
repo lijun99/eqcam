@@ -3,7 +3,8 @@
 The review sees the tile (up to four frames); its boxes, 0-1000 of the tile, are padded and blurred in the tile
 and, mapped through the tile layout saved by prepare, in the full frames. The frames as prepared are kept in
 cameras/<id>/original/, and each masking starts again from them: a new review masks again, and a camera whose
-boxes are gone gets its frames back. Pillow only, a few milliseconds per camera.
+boxes are gone gets its frames back. Masking is optional (eqcam report --no-mask): without it, the frames of an
+earlier masking are put back as filmed. Pillow only, a few milliseconds per camera.
 """
 
 import json
@@ -103,3 +104,20 @@ def mask_run(out, stages=('final', 'review', 'screen')):
     print(f'people blurred: {n} boxes in {sum(1 for v in counts.values() if v)} cameras'
           + (f'; frames not masked (prepare again): {", ".join(unmapped)}' if unmapped else ''))
     return counts
+
+
+def unmask_run(out):
+    """Put back the frames as prepared (the people as filmed) where an earlier masking blurred them; the cameras
+    restored"""
+    restored = []
+    cams = os.path.join(out, 'cameras')
+    for cid in sorted(os.listdir(cams)) if os.path.isdir(cams) else []:
+        orig = os.path.join(cams, cid, 'original')
+        if not os.path.isdir(orig):
+            continue
+        for name in os.listdir(orig):
+            shutil.copy2(os.path.join(orig, name), os.path.join(cams, cid, name))
+        shutil.rmtree(orig)
+        restored.append(cid)
+    print('people not blurred' + (f' (frames put back as filmed in {len(restored)} cameras)' if restored else ''))
+    return restored
