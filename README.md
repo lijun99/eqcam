@@ -290,7 +290,7 @@ backend. If `eqcam` is not installed in the environment, the skill runs it from 
 - `findings/<stage>/<id>.json`: `{camera_id, stage, reviewed_by, model, reviewed_at, latency_s, usage, error,
   findings}`, and optionally `video_window_s: [start, end]` (s of the video) set by the reviewer
 - `survey.csv`, `survey.json`, `map.html`, `map.png`: the survey
-- `products/`: `eqcam_dat.xml`, `intensity.csv`, `intensity.geojson`, `impacts.geojson`, `README.txt` (see
+- `products/`: `index.html`, `eqcam_dat.xml`, `intensity.csv`, `intensity.geojson`, `impacts.geojson`, `README.txt` (see
   [Products](#products-for-usgs-scsn-and-cgs))
 - after `eqcam analyze`: `vibration.html`, `vibration_summary.png`, `vibration.csv` and per camera `vibration.png`,
   `vibration.json`, `vibration.npz`; with `--arrivals`, also `arrivals.html`, `arrivals_summary.png`, per camera
@@ -315,6 +315,9 @@ backend. If `eqcam` is not installed in the environment, the skill runs it from 
   responding, or that went dark, froze or had no video: what, where, the severity and the confidence, for
   responders and the impact products (PAGER, ground failure), which ShakeMap does not carry.
 - `README.txt`: the products and their caveats.
+- `index.html`: the products for people: a map of the camera intensities (estimates in the ShakeMap MMI colors,
+  upper bounds as rings, the ShakeMap cells, the impacts outlined) and the tables, with the files. The survey
+  map's legend links it.
 
 The standard deviations are provisional, until the camera intensities are validated against ShakeMap and DYFI
 over events (`SIGMA_BASE`, `SIGMA_MIN`, `MIN_CONFIDENCE` in `products.py`):

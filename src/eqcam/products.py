@@ -152,6 +152,7 @@ README = """Camera survey products of {event_id} (eqcam {when})
 
 {place}
 
+index.html          the products for people: a map of the camera intensities and impacts, and the tables
 eqcam_dat.xml       ShakeMap 4 station data: the camera intensity estimates as macroseismic observations (network
                     INTENSITY, intensity and intensity_stddev), one per {cell:g} km cell: {cells_text}.
                     For a ShakeMap operator: copy it into the event's current/ folder (files ending in _dat.xml
@@ -176,6 +177,156 @@ Caveats
 
 def plural(n, word):
     return f"{n} {word}{'' if n == 1 else 's'}"
+
+
+def cell_bounds(key, km=CELL_KM):
+    """[[south, west], [north, east]] of a cell"""
+    row, col = (int(v) for v in key.split('_'))
+    lat_c = (row + 0.5) * km / 111.195
+    dlon = km / (111.195 * math.cos(math.radians(lat_c)))
+    return [[round(row * km / 111.195, 5), round(col * dlon, 5)],
+            [round((row + 1) * km / 111.195, 5), round((col + 1) * dlon, 5)]]
+
+
+# the Modified Mercalli colors of ShakeMap, I to X+
+MMI_COLORS = ['#ffffff', '#ffffff', '#bfccff', '#a0e6ff', '#80ffff', '#7aff93', '#ffff00', '#ffc800', '#ff9100',
+              '#ff0000', '#c80000']
+ROMAN_OF = {v: k for k, v in ROMAN.items()}
+
+
+def roman(x):
+    return ROMAN_OF.get(int(round(x)), f'{x:g}') if x is not None else ''
+
+
+def page_html(event, items, cell_list, imp, out):
+    """products/index.html: the products for people: a map of the camera intensities (estimates colored by MMI,
+    upper bounds as rings, the ShakeMap cells, the impacts outlined) and the tables, with the files"""
+    from .report import BASEMAPS_JS, FIT_JS, PANEL_CSS, PANEL_JS, event_popup, title_of
+    e = html.escape
+    imp_ids = {f['properties']['camera_id']: f['properties'] for f in imp}
+    points = []
+    for it in items:
+        if it['lat'] is None:
+            continue
+        p = imp_ids.get(it['camera_id']) or {}
+        if it['mmi_kind'] == 'estimate' and it['mmi'] is not None:
+            label = f"MMI {it['mmi']:g} ± {it['sigma']:g}" + ('' if it['to_shakemap'] else ' (not sent)')
+        elif it['mmi_kind'] == 'upper bound' and it['mmi'] is not None:
+            label = f"MMI ≤ {roman(it['mmi'])}"
+        else:
+            label = it['mmi_kind']
+        tile = f"../cameras/{it['camera_id']}/tile.jpg"
+        found = '; '.join(f"{k.replace('_', ' ')} ({v['present']})" for k, v in (p.get('detections') or {}).items())
+        outage = '; '.join(p.get('camera_outage') or [])
+        pop = (f"<b>{e(it['camera_id'])}</b> {e(it['name'] or '')}<br>{e(label)}"
+               + (f" &middot; {e(str(it['mmi_confidence']))} % confidence" if it['mmi_confidence'] is not None
+                  else '')
+               + (f"<br><i>{e(it['note'])}</i>" if it['note'] else '')
+               + (f"<br><b>Impacts</b>: {e(found)}" if found else '') + (f"<br><b>Camera</b>: {e(outage)}" if outage
+                                                                          else '')
+               + (f"<br>{e(p.get('summary') or '')}" if p.get('summary') else '')
+               + (f'<br><a href="{e(tile)}" target="_blank"><img src="{e(tile)}" width="320"></a>'
+                  if os.path.exists(os.path.join(out, 'cameras', it['camera_id'], 'tile.jpg')) else ''))
+        points.append(dict(lat=it['lat'], lon=it['lon'], kind=it['mmi_kind'], label=f"{it['camera_id']}: {label}",
+                           color=MMI_COLORS[min(10, max(1, int(round(it['mmi']))))] if it['mmi'] is not None else '#999',
+                           impact=bool(p), popup=pop))
+    cells_js = [dict(bounds=cell_bounds(c['cell']), color=MMI_COLORS[min(10, max(1, int(round(c['mmi']))))],
+                     label=f"cell {c['cell']}: MMI {c['mmi']:g} ± {c['sigma']:g} ({', '.join(c['camera_ids'])})")
+                for c in cell_list]
+    epi = [event['lat'], event['lon']] if event.get('lat') is not None else None
+    title = e(title_of(event))
+
+    def table(head, rows, empty):
+        if not rows:
+            return f'<p class="empty">{empty}</p>'
+        return ('<div class="wrap"><table><thead><tr>' + ''.join(f'<th>{h}</th>' for h in head) + '</tr></thead><tbody>'
+                + ''.join('<tr>' + ''.join(f'<td>{c}</td>' for c in r) + '</tr>' for r in rows) + '</tbody></table></div>')
+    t_cells = table(['cell', 'lat', 'lon', 'MMI', 'σ', 'cameras'],
+                    [[e(c['cell']), f"{c['lat']:.4f}", f"{c['lon']:.4f}", f"{c['mmi']:g} ({roman(c['mmi'])})",
+                      f"{c['sigma']:g}", e(', '.join(c['camera_ids']))] for c in cell_list],
+                    'No intensity estimate: nothing for ShakeMap (the cameras gave upper bounds or no constraint); '
+                    'the file has an empty station list.')
+    bounds_rows = [it for it in items if it['mmi_kind'] == 'upper bound']
+    t_bounds = table(['camera', 'name', 'km', 'MMI at most', 'confidence'],
+                     [[e(it['camera_id']), e(it['name'] or ''), e(str(it['distance_km'] or '')), roman(it['mmi']),
+                       e(str(it['mmi_confidence'] if it['mmi_confidence'] is not None else ''))] for it in bounds_rows],
+                     'No upper bound.')
+    t_imp = table(['camera', 'name', 'severity', 'confidence', 'what', 'summary'],
+                  [[e(p['camera_id']), e(p.get('name') or ''), e(str(p.get('severity') if p.get('severity') is not None
+                                                                     else '')),
+                    e(str(p.get('confidence') or '')),
+                    e('; '.join([f"{k.replace('_', ' ')} ({v['present']}): {v.get('description', '')}"
+                                 for k, v in (p.get('detections') or {}).items()] + (p.get('camera_outage') or []))),
+                    e(p.get('summary') or '')] for p in (f['properties'] for f in imp)],
+                  'No camera saw damage, fire, ground failure or an outage.')
+    n_nc = sum(it['mmi_kind'] in ('not constrained', 'not reviewed') for it in items)
+    legend = (''.join(f'<span class="sw" style="background:{MMI_COLORS[k]}"></span>{ROMAN_OF[k]} ' for k in range(1, 11))
+              + '<br><span class="sw" style="background:#7aff93"></span>estimate '
+              '<span class="sw ring" style="border-color:#7aff93"></span>upper bound '
+              '<span class="sw" style="background:#999"></span>not constrained '
+              '<span class="sw ring" style="border-color:#d62728"></span>impacts '
+              '<span class="sw sq"></span>ShakeMap cell')
+    files = ' '.join(f'<a href="{f}">{t}</a>' for f, t in (
+        ('eqcam_dat.xml', 'ShakeMap station data (eqcam_dat.xml)'), ('intensity.csv', 'intensities (CSV)'),
+        ('intensity.geojson', 'intensities (GeoJSON)'), ('impacts.geojson', 'impacts (GeoJSON)'),
+        ('README.txt', 'README'), ('../map.html', 'survey map')))
+    page = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Products {title}</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>body{{margin:0;background:#fff;color:#1d2330;font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}}
+main{{max-width:1100px;margin:0 auto;padding:20px 16px 40px}} h1{{font-size:21px;margin:0 0 2px}}
+h2{{font-size:16px;margin:22px 0 4px}} .sub,.note,.empty{{color:#5f6878;margin:0 0 8px}} a{{color:#1a5fb4}}
+.files a{{display:inline-block;margin:0 12px 6px 0}} #map{{height:58vh;min-height:320px;border:1px solid #e3e6eb;border-radius:6px}}
+.legend{{font-size:12px;color:#5f6878;margin:6px 0 0;line-height:2}}
+.sw{{display:inline-block;width:12px;height:12px;border-radius:6px;border:1px solid #555;vertical-align:middle;margin:0 3px 0 8px}}
+.sw.ring{{background:#fff;border-width:3px;width:8px;height:8px}} .sw.sq{{border-radius:0;border-style:dashed;background:none}}
+.wrap{{overflow-x:auto}} table{{border-collapse:collapse;font-size:13px;min-width:60%}}
+th,td{{text-align:left;padding:5px 8px;border-bottom:1px solid #e3e6eb;vertical-align:top}} th{{background:#f4f6f8}}
+.pop{{font:12px/1.4 sans-serif}} .leaflet-popup-content img{{max-width:100%;height:auto;margin-top:4px}} {PANEL_CSS}</style>
+</head><body><main>
+<h1>Camera products</h1><p class="sub">{title}</p>
+<p class="files">{files}</p>
+<div id="map"></div><div class="legend">{legend}</div>
+<h2>To ShakeMap: eqcam_dat.xml</h2>
+<p class="note">The camera intensity estimates as macroseismic observations (network INTENSITY), one per
+{CELL_KM:g} km cell, each with its standard deviation (provisional: {SIGMA_BASE:g} MMI as a single DYFI response, a
+range adds its width, at least {SIGMA_MIN:g}; estimates below {MIN_CONFIDENCE} % confidence left out).</p>
+{t_cells}
+<h2>Upper bounds (checks, not sent)</h2>
+<p class="note">The scene could show the effects of a higher intensity but shows none: ShakeMap's intensity at
+these cameras should not be much higher. {plural(n_nc, 'camera')} gave no constraint.</p>
+{t_bounds}
+<h2>Impacts: impacts.geojson</h2>
+<p class="note">For responders and impact products; automated and unverified: look at the tiles first.</p>
+{t_imp}
+</main><script>
+const points = {json.dumps(points)};
+const cells = {json.dumps(cells_js)};
+const epi = {json.dumps(epi)};
+const map = L.map('map');
+{BASEMAPS_JS}{PANEL_JS}const bounds = [];
+for (const c of cells) {{
+  L.rectangle(c.bounds, {{color: '#333', weight: 1.5, dashArray: '4 3', fillColor: c.color, fillOpacity: 0.35}})
+    .bindTooltip(c.label).addTo(map);
+}}
+for (const p of points) {{
+  const est = p.kind === 'estimate', bound = p.kind === 'upper bound';
+  const style = est ? {{radius: 8, color: p.impact ? '#d62728' : '#222', weight: p.impact ? 3 : 1, fillColor: p.color, fillOpacity: 0.95}}
+    : bound ? {{radius: 7, color: p.impact ? '#d62728' : p.color, weight: 3, fillColor: '#fff', fillOpacity: 0.6}}
+    : {{radius: 4, color: p.impact ? '#d62728' : '#666', weight: p.impact ? 3 : 1, fillColor: '#999', fillOpacity: 0.8}};
+  if (bound && !p.impact) style.opacity = 1;
+  const m = L.circleMarker([p.lat, p.lon], style).bindPopup('<div class="pop">' + p.popup + '</div>', popupOptions(360))
+    .bindTooltip(p.label).addTo(map);
+  if (bound) {{ const k = L.circleMarker([p.lat, p.lon], {{radius: 10, color: '#222', weight: 1, fill: false, interactive: false}}).addTo(map); }}
+  bounds.push([p.lat, p.lon]);
+}}
+if (epi) {{ L.marker(epi).bindPopup({json.dumps(event_popup(event))}).addTo(map); bounds.push(epi); }}
+{FIT_JS}</script></body></html>
+"""
+    with open(os.path.join(out, 'products', 'index.html'), 'w') as f:
+        f.write(page)
 
 
 def write_products(rows, event, out):
@@ -205,9 +356,10 @@ def write_products(rows, event, out):
     with open(os.path.join(pdir, 'README.txt'), 'w') as f:
         f.write(README.format(event_id=event.get('event_id', ''), place=html.unescape(event.get('place') or ''),
                               when=dt.datetime.now(dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC'), cell=CELL_KM,
-                              cells_text=f"{plural(len(cell_list), 'cell')} from {plural(n_est, 'camera')}", n_cam=len(items),
-                              n_bound=sum(it['mmi_kind'] == 'upper bound' for it in items), n_imp=len(imp),
-                              base=SIGMA_BASE, smin=SIGMA_MIN, minconf=MIN_CONFIDENCE))
+                              cells_text=f"{plural(len(cell_list), 'cell')} from {plural(n_est, 'camera')}",
+                              n_cam=len(items), n_bound=sum(it['mmi_kind'] == 'upper bound' for it in items),
+                              n_imp=len(imp), base=SIGMA_BASE, smin=SIGMA_MIN, minconf=MIN_CONFIDENCE))
+    page_html(event, items, cell_list, imp, out)
     print(f"products: {plural(n_est, 'intensity estimate')} in {plural(len(cell_list), 'cell')} (eqcam_dat.xml), "
           f"{plural(sum(it['mmi_kind'] == 'upper bound' for it in items), 'upper bound')}, "
           f"{plural(len(imp), 'camera')} with impacts -> {pdir}/")

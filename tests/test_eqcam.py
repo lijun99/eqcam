@@ -439,6 +439,9 @@ def test_review_escalate_and_report(prepared):
     assert set(imp) == {'cam1', 'cam2', 'cam3'} and 'smoke_or_dust' in imp['cam1']['detections']
     assert imp['cam3']['camera_outage'] == ['no_video']
     assert os.path.exists(os.path.join(pdir, 'README.txt'))
+    page = open(os.path.join(pdir, 'index.html')).read()
+    assert 'eqcam_dat.xml' in page and 'cam1' in page and '5.5' in page
+    assert 'products/index.html' in open(os.path.join(prepared, 'map.html')).read()
     report.report(prepared, mask=False)
     with open(os.path.join(prepared, 'survey.json')) as f:
         assert json.load(f)['people_masked'] is False               # not for publishing

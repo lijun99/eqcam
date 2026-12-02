@@ -281,6 +281,9 @@ def map_html(rows, event, out):
     title = html.escape(title_of(event))
     legend = ''.join(f'<div><span style="background:{COLORS[k]}"></span>{html.escape(v)}</div>'
                      for k, v in NAMES.items())
+    legend += '<hr><div><a href="products/index.html">Products: ShakeMap, impacts</a></div>'
+    if os.path.exists(os.path.join(out, 'vibration.html')):
+        legend += '<div><a href="vibration.html">Data analysis: vibration</a></div>'
     page = f"""<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
