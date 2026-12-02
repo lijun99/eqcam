@@ -3,8 +3,11 @@
   eqcam prepare   the motion of each video, and a tile of its frames before, during and after the shaking
   eqcam review    the findings of each camera from a backend (claude, gemini or qwen)
   eqcam validate  check findings written by hand or in a Claude Code session
-  eqcam report    the table and the maps
+  eqcam report    the products of the event: the survey (table, maps) and products/ for the shaking-map and
+                  response products (ShakeMap station data, intensities, impacts)
   eqcam run       prepare, review (and escalate), report
+  eqcam analyze   the data analysis of the camera motion (vibration; P and S picks, frozen): a separate product,
+                  to run (again) at any time while the videos are at hand
   eqcam calibrate a catalog of the cameras (quality, views, ambient vibration) from clips outside events
   eqcam record    a clip of each live stream (calibrate --streams records and calibrates in one go)
 
@@ -13,6 +16,7 @@ examples:
   eqcam review --out runs/event123 --backend claude --model claude-haiku-5-5 --stage screen
   eqcam review --out runs/event123 --backend claude --stage final --escalate-from screen
   eqcam report --out runs/event123
+  eqcam analyze --out runs/event123 --videos /data/event123                # later, if wanted
   eqcam calibrate --streams streams.csv --out calibration/catalog      # periodically (cron)
   eqcam run --cameras videos.csv --videos /data/event123 --event event.json --out runs/event123 --backend qwen
 """
@@ -83,18 +87,19 @@ def main(argv=None):
     v = sub.add_parser('validate', help='check the findings of a stage')
     v.add_argument('--out', required=True)
     v.add_argument('--stage', default='review')
-    o = sub.add_parser('report', help='the table and the maps')
+    o = sub.add_parser('report', help='the survey (table, maps) and the products (products/)')
     o.add_argument('--out', required=True)
     o.add_argument('--stages', nargs='+', default=['final', 'review', 'screen'],
                    help='the stages to take the findings from, in order of preference (default: %(default)s)')
     o.add_argument('--no-mask', action='store_true', help='do not blur the people in the tiles and frames '
                    '(blurred by default, from the people_boxes of the review; an earlier blurring is undone)')
-    o.add_argument('--vibration', action='store_true', help='also the vibration of the cameras and of the objects in '
-                   'their views (vibration.html, figures per camera; decodes the videos again): off by default, run '
-                   'by hand, e.g. for a building or tower swaying in view in a large event')
-    o.add_argument('--arrivals', action='store_true', help='also the P and S picks in the camera motion and the data '
-                   'export (arrivals.html, vibration_data/; implies --vibration). Frozen, off by default: the camera '
-                   'motion is the mount\'s response, not the ground motion')
+    y = sub.add_parser('analyze', help='the data analysis of the camera motion, a separate product')
+    y.add_argument('--out', required=True, help='the folder written by prepare')
+    y.add_argument('--videos', help='the folder with the videos, if no longer where prepare read them (by file name)')
+    y.add_argument('--only', nargs='+', help='only these camera ids')
+    y.add_argument('--arrivals', action='store_true', help='also the P and S picks in the camera motion and the data '
+                   'export (arrivals.html, vibration_data/). Frozen: the camera motion is the mount\'s response, not '
+                   'the ground motion')
     c = sub.add_parser('calibrate', help='a catalog of the cameras from clips recorded outside events')
     c.add_argument('--clips', help='the clips (.csv: camera_id, name, lat, lon, video, and optionally start_utc, '
                    'view, clip_id, start_s, end_s, wind_mps)')
@@ -119,16 +124,12 @@ def main(argv=None):
     d.add_argument('--wind', action='store_true', help='the wind speed at the nearest weather station (US)')
     d.add_argument('--workers', type=int, default=4, help='streams recorded at a time (default: %(default)s)')
     d.add_argument('--out', required=True, help='the folder; each run in a subfolder named by its UTC time')
-    a = sub.add_parser('run', help='prepare, review, report')
+    a = sub.add_parser('run', help='prepare, review, report (the survey and the products)')
     add_prepare_args(a)
     a.add_argument('--out', required=True)
     add_backend_args(a)
     a.add_argument('--no-mask', action='store_true', help='do not blur the people in the tiles and frames '
                    '(blurred by default)')
-    a.add_argument('--vibration', action='store_true', help='also the vibration analysis (vibration.html; off by '
-                   'default)')
-    a.add_argument('--arrivals', action='store_true', help='also the P and S picks and the data export (frozen, off '
-                   'by default; implies --vibration)')
     a.add_argument('--escalate-model', help='a second model for the cameras the first one flags (stage final)')
     args = parser.parse_args(argv)
 
@@ -145,7 +146,10 @@ def main(argv=None):
         print(f'{len(problems)} files with problems' if problems else 'all findings valid')
         sys.exit(1 if problems else 0)
     elif args.command == 'report':
-        report(args.out, args.stages, mask=not args.no_mask, vibration=args.vibration, arrivals=args.arrivals)
+        report(args.out, args.stages, mask=not args.no_mask)
+    elif args.command == 'analyze':
+        from .analysis import analyze
+        analyze(args.out, arrivals=args.arrivals, only=args.only, videos=args.videos)
     elif args.command == 'calibrate':
         from .calibrate import calibrate
         calibrate(args.clips, args.videos, args.out, args.events, args.only, args.streams, args.record, args.wind,
@@ -163,7 +167,7 @@ def main(argv=None):
             review(args.out, backend_from(args, args.escalate_model), 'final', args.workers, args.only, args.stage,
                    args.min_severity, args.overwrite)
             stages.insert(0, 'final')
-        report(args.out, stages, mask=not args.no_mask, vibration=args.vibration, arrivals=args.arrivals)
+        report(args.out, stages, mask=not args.no_mask)
     return 0
 
 

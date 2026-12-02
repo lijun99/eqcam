@@ -9,7 +9,7 @@ never leave the host.
 inputs_all.sh    videos.csv and event.json per event        (examples/event_folder_inputs.py)
 prepare_all.sh   eqcam prepare per event, one at a time      (CPU; each uses all cores)
 review_all.sh    Claude Code review per prepared event       (make_prompt.py + review_session.sh)
-report_all.sh    video links + eqcam report per event        (add_video_urls.py; calibrate --events if CATALOG)
+report_all.sh    eqcam report per event: survey + products   (add_video_urls.py; calibrate --events if CATALOG)
 publish.sh       the events into the site                    (eqcam_events scripts/add_event.py)
 timed.sh         runs one step of one event and records its wall time (and tokens, for the review)
 ```
@@ -62,8 +62,10 @@ events), so it can be run again after an interruption.
   `timing.csv` records them per event. Try one event first and check the usage.
 - **The camera catalog:** with `CATALOG` (a folder) set, `report_all.sh` adds each event to the camera catalog
   (`eqcam calibrate --events`: per camera the mount and its linearity, the image amplitude and the stream delay), the
-  log that a later calibration against the ground motion at each camera builds on. The vibration analysis
-  (`eqcam report --vibration`) is off; run it by hand where the videos are, when an event calls for it.
+  log that a later calibration against the ground motion at each camera builds on. The data analysis
+  (`eqcam analyze`) is separate; run it by hand where the videos are, when an event calls for it.
+- **The products for USGS/SCSN:** `runs/<event_id>/run/products/` (ShakeMap station data `eqcam_dat.xml`, the
+  intensities, the impacts, a README); see the eqcam README, Products.
 - **Video links:** with `VIDEO_BASE`, the maps link each camera's video at `VIDEO_BASE/<event_id>/labeled/<file>`.
   With `VIDEO_WEB` (the local folder served at `VIDEO_BASE`), `<file>` is the name in the web copy, matched by the
   camera number and the rest of the name, so the copy can place the distance differently (`<km>km_####_...` or
@@ -78,7 +80,7 @@ config.sh, skip_events.txt
 context/<event_id>.txt         optional notes for the review prompt of one event
 runs/<event_id>/
   videos.csv, event.json       the inputs (event_folder_inputs.py)
-  run/                          eqcam prepare, review (findings/review/), report (survey, maps)
+  run/                          eqcam prepare, review (findings/review/), report (survey, maps, products/)
 prompts/<event_id>.md          the review prompts
 logs/
   timing.csv                    event, step, cameras, start_utc, end_utc, wall_s, status, input_tokens, output_tokens

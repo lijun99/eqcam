@@ -1,9 +1,10 @@
 #!/bin/bash
 # report_all.sh [event_id ...]: the video links (if $VIDEO_BASE) and eqcam report of each reviewed event at or above
-# $MIN_MAG (default: all reviewed): the people blurred in the tiles, the survey, the maps; timed (step report). Then,
-# if $CATALOG is set, the event is added to the camera catalog (eqcam calibrate --events: the mount, its linearity,
-# the image amplitude and the stream delay per camera). The vibration analysis is off: run eqcam report --vibration
-# by hand where the videos are.
+# $MIN_MAG (default: all reviewed): the people blurred in the tiles, the survey (table, maps) and the products for
+# USGS/SCSN (run/products/: ShakeMap station data, intensities, impacts); timed (step report). Then, if $CATALOG is
+# set, the event is added to the camera catalog (eqcam calibrate --events: the mount, its linearity, the image
+# amplitude and the stream delay per camera). The data analysis is separate: eqcam analyze, by hand, where the
+# videos are, at any time.
 source "${EQCAM_CONFIG:-./config.sh}"
 events=("$@")
 [ ${#events[@]} -gt 0 ] || events=($(cd $WORK/runs && for e in */; do e=${e%/}; [ -d $e/run/findings/review ] && echo $e; done))

@@ -1,5 +1,6 @@
 """report: the motion and the findings of every camera in a table (survey.csv, survey.json) and maps
-(map.html with Leaflet, map.png); for each camera the findings of the first stage in stages that has them"""
+(map.html with Leaflet, map.png), and the products for the shaking-map and response products (products/, from
+eqcam.products); for each camera the findings of the first stage in stages that has them"""
 
 import csv
 import html
@@ -12,6 +13,7 @@ import numpy as np
 
 from .frames import motion_items
 from .mask import mask_run, unmask_run
+from .products import write_products
 from .review import load_record
 from .schema import DETECTIONS, SEVERITY_NAMES
 
@@ -106,7 +108,11 @@ def merge(out, stages=('final', 'review', 'screen')):
     for m in metrics:
         record = next((r for s in stages if (r := load_record(out, s, m['camera_id'])) is not None), None)
         fd = (record or {}).get('findings') or {}
-        rows.append(dict(m, record=record, findings=fd, severity=fd.get('severity')))
+        row = dict(m, record=record, findings=fd, severity=fd.get('severity'))
+        for key in ('vibration', 'arrivals'):            # figures of the analysis (eqcam analyze), if made
+            if os.path.exists(os.path.join(out, 'cameras', m['camera_id'], f'{key}.png')):
+                row[f'{key}_plot'] = f"cameras/{m['camera_id']}/{key}.png"
+        rows.append(row)
     return rows
 
 
@@ -125,26 +131,17 @@ def write_table(rows, event, out, people_masked=False):
               'severity', 'confidence', 'camera_status', 'shaking_visible', 'intensity_mmi',
               'mmi_kind', 'mmi_confidence', *DETECTIONS, 'summary',
               'motion_brief', 'people_blurred', 'mount_frequency_hz', 'mount_resonant', 'mount_impulsive',
-              'stream_delay_rough_s', 'vibration_frequency_hz', 'vibration_objects',
-              'arrival_quality', 'p_arrival_s', 's_arrival_s', 'stream_delay_s',
-              'video_start_s', 'video_end_s', 'video_window', 'video_url']
+              'stream_delay_rough_s', 'video_start_s', 'video_end_s', 'video_window', 'video_url']
     with open(os.path.join(out, 'survey.csv'), 'w', newline='') as f:
         w = csv.writer(f)
         w.writerow(fields)
         for r in rows:
             fd, rec = r['findings'], r['record'] or {}
             win = video_window(r) or (None, None, None)
-            vib = r.get('vibration') or {}
             mount = r.get('mount') or {}
             vals = dict(r, motion_brief='; '.join(items_of(r)),
                         mount_frequency_hz=mount.get('frequency_hz'), mount_resonant=mount.get('resonant'),
                         mount_impulsive=(mount.get('linearity') or {}).get('impulsive'),
-                        vibration_frequency_hz=(vib.get('camera') or {}).get('frequency_hz'),
-                        vibration_objects=len(vib['objects']) if vib else None,
-                        arrival_quality=(r.get('arrivals') or {}).get('quality'),
-                        p_arrival_s=(r.get('arrivals') or {}).get('p_s'),
-                        s_arrival_s=(r.get('arrivals') or {}).get('s_s'),
-                        stream_delay_s=(r.get('arrivals') or {}).get('delay_s_s'),
                         video_start_s=win[0], video_end_s=win[1], video_window=win[2],
                         flags='; '.join(r.get('flags', [])), reviewed_by=rec.get('reviewed_by'),
                         model=rec.get('model'), review_error=rec.get('error'), confidence=fd.get('confidence'),
@@ -236,11 +233,11 @@ def popup(r):
         details.append(f"<b>Video motion</b>: {e(r['motion_text'])}")
     if links := video_links(r):
         parts.append(f'<div>{links}</div>')
-    if (r.get('vibration') or {}).get('plot'):
-        arr = (f" &middot; <a href=\"{e(r['arrivals']['plot'])}\" target=\"_blank\">arrivals</a> "
-               f"({e(r['arrivals']['quality'])}, <a href=\"arrivals.html\">map</a>)" if r.get('arrivals') else '')
-        parts.append(f"<div>Vibration: <a href=\"{e(r['vibration']['plot'])}\" target=\"_blank\">figure</a> &middot; "
-                     f'<a href="vibration.html">map</a>{arr}</div>')
+    if r.get('vibration_plot'):                          # the data analysis (eqcam analyze), a separate product
+        arr = (f" &middot; <a href=\"{e(r['arrivals_plot'])}\" target=\"_blank\">arrivals</a> "
+               f"(<a href=\"arrivals.html\">map</a>)" if r.get('arrivals_plot') else '')
+        parts.append(f"<div>Analysis: <a href=\"{e(r['vibration_plot'])}\" target=\"_blank\">vibration</a> "
+                     f'(<a href="vibration.html">map</a>){arr}</div>')
     if details:
         parts.append('<details><summary>Details</summary>' + '<br>'.join(details) + '</details>')
     if r.get('tile'):
@@ -390,13 +387,12 @@ def map_png(rows, event, out):
     plt.close(fig)
 
 
-def report(out, stages=('final', 'review', 'screen'), mask=True, vibration=False, arrivals=False):
-    """The table and the maps; first the people blurred in the tiles and frames from the boxes of the review
-    (eqcam.mask), or with mask False the frames as filmed (an earlier masking undone); with vibration, the
-    vibration of the cameras and of the objects in their views (eqcam.vibration: vibration.html, and the figures
-    linked from the map; off by default, run by hand); with arrivals (which implies vibration), the P and S picks
-    in the camera motion and the data (eqcam.arrivals; frozen, off by default: the camera motion is the mount's,
-    not the ground's)"""
+def report(out, stages=('final', 'review', 'screen'), mask=True):
+    """The products of an event: the survey (the table and the maps of what the cameras saw) and, in products/, what
+    goes to the shaking-map and response products (eqcam.products: ShakeMap station data, intensities, impacts);
+    first the people blurred in the tiles and frames from the boxes of the review (eqcam.mask), or with mask False
+    the frames as filmed (an earlier masking undone). The data analysis of the camera motion is a separate product
+    (eqcam.analysis, eqcam analyze), linked from the map when made"""
     with open(os.path.join(out, 'event.json')) as f:
         event = json.load(f)
     if mask:
@@ -408,12 +404,10 @@ def report(out, stages=('final', 'review', 'screen'), mask=True, vibration=False
     rows = merge(out, stages)
     for r in rows:
         r['people_blurred'] = blurred.get(r['camera_id'])
-    if vibration or arrivals:
-        from .vibration import vibration as analyze_vibration
-        analyze_vibration(out, rows, event, arrivals=arrivals)
     write_table(rows, event, out, people_masked)
     map_html(rows, event, out)
     map_png(rows, event, out)
+    write_products(rows, event, out)
     counts = {NAMES[k]: sum(1 for r in rows if r['severity'] == k) for k in NAMES}
     print(f'{len(rows)} cameras: ' + ', '.join(f'{v} {k}' for k, v in counts.items() if v))
     for r in sorted(rows, key=lambda r: -(r['severity'] or -1)):

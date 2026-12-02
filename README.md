@@ -11,7 +11,15 @@ and after it, and has a vision-language model look for its effects:
 - shaking intensity (a Modified Mercalli range from the visible effects, or an upper bound when the scene could
   show effects but shows none, with a confidence)
 
-The result is a table and a map, with a severity (0-3), a confidence and a one-line summary per camera.
+For each event, eqcam makes two products, and a third on request:
+
+- **the survey**: a table and a map of what each camera saw, with a severity (0-3), a confidence and a one-line
+  summary per camera, for an overview of the damage;
+- **the products for the shaking-map and response products** (USGS, SCSN, CGS) in `products/`: the camera
+  intensity estimates as ShakeMap station data (with their standard deviations), every camera's intensity (upper
+  bounds as checks), and the impacts (damage, fire, ground failure, outages) as GeoJSON;
+- **the data analysis** of the camera motion (`eqcam analyze`, on request, at any time later while the videos are
+  at hand): the vibration of the cameras and of the objects in view, as its own map.
 
 ## Pipeline
 
@@ -27,10 +35,15 @@ videos.csv + videos + event.json
                      moved, scene changed, view changes, latest in another view)
   -> eqcam review    one request per camera (the tile and the motion in words) to a backend, in parallel;
                      structured JSON findings; an optional second stage on the cameras the first one flagged
-  -> eqcam report    survey.csv, survey.json, map.html (Leaflet), map.png
+  -> eqcam report    the survey: survey.csv, survey.json, map.html (Leaflet), map.png; and products/:
+                     eqcam_dat.xml (ShakeMap), intensity.csv/.geojson, impacts.geojson, README.txt
+
+later, on request:
+     eqcam analyze   the data analysis of the camera motion: vibration.html, vibration.csv, figures per camera
+                     (--arrivals: the P and S picks and the data export, frozen); links added to map.html
 ```
 
-`eqcam run` does all three. Outside events, `eqcam calibrate` builds a catalog of the cameras from routine clips
+`eqcam run` does the first three. Outside events, `eqcam calibrate` builds a catalog of the cameras from routine clips
 (see [Calibration](#calibration-before-events)). The Claude Code skill in `.claude/skills/eqcam/` runs the same steps and can also do
 the review in the session itself (no API key), for testing: see [Testing with the Claude Code
 skill](#testing-with-the-claude-code-skill).
@@ -52,14 +65,15 @@ An event, step by step (`eqcam <command> -h` lists every option):
 ```bash
 eqcam prepare --cameras videos.csv --videos <folder> --event event.json --out runs/E
 eqcam review  --out runs/E --backend claude          # or gemini, qwen; see Backends
-eqcam report  --out runs/E [--vibration]             # --vibration (off by default): the vibration map and figures
+eqcam report  --out runs/E                           # the survey and the products
+eqcam analyze --out runs/E [--videos <folder>]       # optional, any time later: the data analysis
 ```
 
 or all at once, with an optional second model on the cameras the first one flags:
 
 ```bash
 eqcam run --cameras videos.csv --videos <folder> --event event.json --out runs/E --backend claude \
-          --model claude-haiku-5-5 --escalate-model claude-opus-5-5 [--vibration]
+          --model claude-haiku-5-5 --escalate-model claude-opus-5-5
 ```
 
 | option | command | |
@@ -73,8 +87,8 @@ eqcam run --cameras videos.csv --videos <folder> --event event.json --out runs/E
 | `--escalate-model` | run | a second model for the flagged cameras (stage `final`) |
 | `--stages` | report | the stages to take the findings from, in order (final, review, screen) |
 | `--no-mask` | report, run | do not blur the people (blurred by default; undoes an earlier blurring) |
-| `--vibration` | report, run | off by default, run by hand: the vibration of the cameras and of the objects in view (see [What runs by default](#what-runs-by-default)) |
-| `--arrivals` | report, run | frozen, off by default: the P and S picks in the camera motion and the data export (implies `--vibration`) |
+| `--videos` | analyze | the folder of the videos, if no longer where prepare read them (found by file name) |
+| `--arrivals` | analyze | frozen: also the P and S picks in the camera motion and the data export (see [What runs by default](#what-runs-by-default)) |
 
 `eqcam validate --out runs/E --stage review` checks findings written by hand or in a Claude Code session. Outside
 events: `eqcam calibrate` and `eqcam record` (see [Calibration](#calibration-before-events)).
@@ -163,7 +177,7 @@ camera-minute of video, on all cores (e.g., 70 cameras of 2-3 min, 11 min on 16 
   ```bash
   export ANTHROPIC_API_KEY=...
   .venv/bin/eqcam review --out runs/<event_id>/run --backend claude
-  .venv/bin/eqcam report --out runs/<event_id>/run [--vibration]
+  .venv/bin/eqcam report --out runs/<event_id>/run
   ```
 - or **copy the run folder** (not the videos) to a workstation and review it there, with a backend or in a Claude
   Code session (see [Testing with the Claude Code skill](#testing-with-the-claude-code-skill)), then `report`
@@ -171,7 +185,7 @@ camera-minute of video, on all cores (e.g., 70 cameras of 2-3 min, 11 min on 16 
   ```bash
   rsync -a <video-host>:eqcam/runs/<event_id>/ runs/<event_id>/
   ```
-  `report --vibration` decodes the videos again: run it on the host, or copy the videos too.
+  `eqcam analyze` decodes the videos again: run it on the host, or copy the videos too (`--videos`).
 
 The labeled videos carry a running timer in a corner, a small patch that changes in every frame: tell the
 reviewers it is not part of the scene. `video_url` must point to where viewers can open the videos (a public folder), not to a
@@ -275,9 +289,44 @@ backend. If `eqcam` is not installed in the environment, the skill runs it from 
 - `metrics.json`, `tasks.json`: the motion and flags per camera, and the review tasks (high priority first)
 - `findings/<stage>/<id>.json`: `{camera_id, stage, reviewed_by, model, reviewed_at, latency_s, usage, error,
   findings}`, and optionally `video_window_s: [start, end]` (s of the video) set by the reviewer
-- `survey.csv`, `survey.json`, `map.html`, `map.png`; with `--vibration`, `vibration.html`, `vibration_summary.png`
-  and per camera `vibration.png`, `vibration.json`, `vibration.npz`; with `--arrivals`, also `arrivals.html`,
-  `arrivals_summary.png`, per camera `arrivals.png`, and the data in `vibration_data/` (and `vibration_data.zip`)
+- `survey.csv`, `survey.json`, `map.html`, `map.png`: the survey
+- `products/`: `eqcam_dat.xml`, `intensity.csv`, `intensity.geojson`, `impacts.geojson`, `README.txt` (see
+  [Products](#products-for-usgs-scsn-and-cgs))
+- after `eqcam analyze`: `vibration.html`, `vibration_summary.png`, `vibration.csv` and per camera `vibration.png`,
+  `vibration.json`, `vibration.npz`; with `--arrivals`, also `arrivals.html`, `arrivals_summary.png`, per camera
+  `arrivals.png`, and the data in `vibration_data/` (and `vibration_data.zip`)
+
+### Products for USGS, SCSN and CGS
+
+`eqcam report` writes, next to the survey, what the shaking-map and response products can take in `products/`
+(`eqcam.products`):
+
+- `eqcam_dat.xml`: ShakeMap 4 station data. The camera intensity estimates are macroseismic observations
+  (network `INTENSITY`, `intensity`, `intensity_stddev`), one per 1 km cell, as DYFI's cells.
+  - A ShakeMap operator copies the file into the event's `current/` folder (files ending in `_dat.xml` are read
+    as station data).
+  - The standard deviation is required: when the other stations (DYFI) have one, an intensity without one
+    counts as exact.
+  - `nresp` is left out, so that ShakeMap's minimum of DYFI responses per cell (3) does not drop the cameras.
+- `intensity.csv`, `intensity.geojson`: every camera's intensity: the kind (estimate, upper bound, not
+  constrained), the value and standard deviation of an estimate, its cell, and whether it went to ShakeMap or why
+  not. The upper bounds are checks: ShakeMap has no slot for a bound.
+- `impacts.geojson`: the cameras that saw damage, fire, smoke, landslides, ground failure, water or people
+  responding, or that went dark, froze or had no video: what, where, the severity and the confidence, for
+  responders and the impact products (PAGER, ground failure), which ShakeMap does not carry.
+- `README.txt`: the products and their caveats.
+
+The standard deviations are provisional, until the camera intensities are validated against ShakeMap and DYFI
+over events (`SIGMA_BASE`, `SIGMA_MIN`, `MIN_CONFIDENCE` in `products.py`):
+- an estimate is the middle of its range, with σ = 1.0 MMI (as a single DYFI response), the range's width
+  (half-width/√3) added, and at least 0.6 (a DYFI cell of three responses);
+- an estimate with an `mmi_confidence` below 20 is left out;
+- cameras in one cell are combined by the mean weighted by 1/σ², with the smallest σ and the spread between
+  them added; their number does not lower it (the same scene, the same model: correlated errors).
+
+In Southern California, three ShakeMaps are made per event, from different data: SCSN's (`ci`, the preferred
+one, which in our two events took no intensity data in its automatic versions), CGS's and NEIC's (`us`), which add
+DYFI after about 25-40 min. Which of them takes the camera data is for their operators to decide.
 
 **The image motion is not the ground motion.** It is the ground motion filtered by the camera's mount (a pole, a
 mast, a bracket, the building) and scaled by the zoom. `eqcam prepare` re-decodes the shaking and its ring-down at
@@ -302,12 +351,12 @@ every event; the rest is off:
 | | runs | what |
 |---|---|---|
 | kept | always (`prepare`; `calibrate --events`) | shaking detected, onset, peak, end, image amplitude; mount frequency, damping, resonance; linearity (`impulsive_motion`); rough stream delay; the per-event log of these in the camera catalog |
-| opportunity | off; by hand with `--vibration` | the vibration of the camera and of the objects in its view (a tower or building swaying in a large event); a building camera's mount frequency before and after strong shaking (the catalog's ambient peaks) |
-| stopped (frozen) | off; `--arrivals` | P and S picks, S-P, camera spectra, the data export: kept working, not developed further |
+| opportunity | on request: `eqcam analyze` | the vibration of the camera and of the objects in its view (a tower or building swaying in a large event); a building camera's mount frequency before and after strong shaking (the catalog's ambient peaks) |
+| stopped (frozen) | on request: `eqcam analyze --arrivals` | P and S picks, S-P, camera spectra, the data export: kept working, not developed further |
 
-**Vibration (off by default, run by hand).** `eqcam report --out runs/E --vibration` (or `eqcam run ...
---vibration`) also analyzes the vibration of each camera with shaking and of the objects in its view: the shaking
-and its ring-down are decoded again at the frame rate of the video, 640 px wide; a grid of patches is tracked, an
+**Vibration (the data analysis, on request).** `eqcam analyze --out runs/E` (at any time after `prepare`, with
+`--videos <folder>` if the videos have moved) analyzes the vibration of each camera with shaking and of the objects
+in its view: the shaking and its ring-down are decoded again at the frame rate of the video, 640 px wide; a grid of patches is tracked, an
 affine motion of the camera (shift, roll, scale, shear: the shear takes a rolling shutter) is fitted to them frame
 by frame and robustly (each patch weighted by the quality of its match in that frame and by Tukey's biweight of its
 residual, so that dark patches of sensor noise at night or blurred, blocky frames do not make a false shift or
@@ -322,10 +371,11 @@ tracked without jumps: not traffic) is a vibrating object. It writes, per camera
 the objects outlined; the displacement of the camera against time, its spectrum and spectrogram; the displacement
 and spectra of the objects), `vibration.json` and `vibration.npz` (the series), and `vibration.html` (a map of the
 cameras by their vibration, the figures in the popups) and `vibration_summary.png` (the dominant frequencies against
-the distance, the spectra of the cameras); `map.html` links them. Displacements are in pixels: compare frequencies
+the distance, the spectra of the cameras), and `vibration.csv` (a row per camera); the survey map, if made, is
+refreshed to link them. Displacements are in pixels: compare frequencies
 and shapes across cameras, not amplitudes. It adds about 5 s per camera.
 
-**P and S arrivals and the data (frozen; `--arrivals`).** Off by default and not developed further: the picks are
+**P and S arrivals and the data (frozen; `eqcam analyze --arrivals`).** Off by default and not developed further: the picks are
 uncertain by about 1 s, and the camera spectra are the mounts' (below). In each camera's motion (one-frame glitches removed,
 0.5-12 Hz), the onsets are the sharp rises of the motion energy; P and S are the pair of onsets whose interval
 fits the expected S-P time (Vp 5.7, Vs 3.1 km/s, from the hypocentral distance; down to 25 % shorter, as P starts
@@ -414,8 +464,8 @@ with free play, whose kicks start only above some acceleration.
 
 `--events` adds what earlier events measured per camera: the image amplitude and peak velocity in the shaking (a log
 for a later calibration against the ground motion at each camera), the mount's frequency, damping and linearity, and
-the stream delay: from the S picks with `report --arrivals`, else from the onsets (`stream_delay_rough_s`, kept when
-between -3 and 60 s; the catalog says which, `stream_delay_source`). The linearity of `report --vibration`, when run,
+the stream delay: from the S picks with `analyze --arrivals`, else from the onsets (`stream_delay_rough_s`, kept when
+between -3 and 60 s; the catalog says which, `stream_delay_source`). The linearity of `eqcam analyze`, when run,
 replaces that of `prepare`. Clips and
 events accumulate in the catalog folder (`clips/<camera_id>/<clip_id>.json`, `events/<event_id>.json`), and every
 run rebuilds `catalog.json`, `catalog.csv` (one row per camera: uptime, day, twilight and night usable and why not,

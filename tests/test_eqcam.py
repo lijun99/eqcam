@@ -13,13 +13,14 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from types import SimpleNamespace
+from xml.etree import ElementTree as ET
 
 import numpy as np
 import pytest
 from PIL import Image
 from scipy import ndimage
 
-from eqcam import arrivals, backends, calibrate, frames, mask, report, review, schema, vibration
+from eqcam import analysis, arrivals, backends, calibrate, frames, mask, products, report, review, schema, vibration
 
 FPS, H, W = 30, 360, 640
 
@@ -423,9 +424,84 @@ def test_review_escalate_and_report(prepared):
     assert table[0]['smoke_or_dust'] == 'yes'
     with open(os.path.join(prepared, 'survey.json')) as f:
         assert json.load(f)['people_masked'] is True                # the report blurs by default
+    # the products: both reviewed cameras estimate V-VI, in two cells; the smoke and the missing video are impacts
+    pdir = os.path.join(prepared, 'products')
+    stations = ET.parse(os.path.join(pdir, 'eqcam_dat.xml')).getroot().find('stationlist').findall('station')
+    assert len(stations) == 2
+    for st in stations:
+        assert st.get('netid') == 'INTENSITY' and st.get('intensity') == '5.5' and 'nresp' not in st.attrib
+        assert float(st.get('intensity_stddev')) == pytest.approx(math.hypot(1.0, 0.5 / math.sqrt(3)), abs=0.01)
+    with open(os.path.join(pdir, 'intensity.csv')) as f:
+        rows_i = {r['camera_id']: r for r in csv.DictReader(f)}
+    assert rows_i['cam1']['to_shakemap'] == 'True' and rows_i['cam3']['mmi_kind'] == 'not reviewed'
+    with open(os.path.join(pdir, 'impacts.geojson')) as f:
+        imp = {ft['properties']['camera_id']: ft['properties'] for ft in json.load(f)['features']}
+    assert set(imp) == {'cam1', 'cam2', 'cam3'} and 'smoke_or_dust' in imp['cam1']['detections']
+    assert imp['cam3']['camera_outage'] == ['no_video']
+    assert os.path.exists(os.path.join(pdir, 'README.txt'))
     report.report(prepared, mask=False)
     with open(os.path.join(prepared, 'survey.json')) as f:
         assert json.load(f)['people_masked'] is False               # not for publishing
+
+
+def test_products_intensity():
+    """MMI text to numbers; an estimate to ShakeMap with its standard deviation, a bound as a check, a low
+    confidence left out; cameras in one cell combined, their spread added, not averaged down"""
+    assert products.parse_mmi('IV-V') == (4, 5) and products.parse_mmi('VI') == (6, 6)
+    assert products.parse_mmi('III–IV') == (3, 4) and products.parse_mmi('') is None
+    assert products.parse_mmi('strong') is None
+
+    def row(cid, mmi, kind, conf=60, lat=34.0501, lon=-118.2501):
+        return dict(camera_id=cid, lat=lat, lon=lon, findings=dict(shaking=dict(
+            intensity_mmi=mmi, mmi_kind=kind, mmi_confidence=conf)))
+    est = products.camera_intensity(row('a', 'V', 'estimate'))
+    assert est['to_shakemap'] and est['mmi'] == 5 and est['sigma'] == 1.0
+    bound = products.camera_intensity(row('b', 'IV', 'upper bound'))
+    assert not bound['to_shakemap'] and bound['mmi'] == 4 and 'check' in bound['note']
+    low = products.camera_intensity(row('c', 'V', 'estimate', conf=10))
+    assert not low['to_shakemap'] and 'confidence' in low['note']
+    items = [products.camera_intensity(row('a', 'V', 'estimate')),
+             products.camera_intensity(row('d', 'VI', 'estimate', lon=-118.2502)),     # same cell
+             products.camera_intensity(row('e', 'IV', 'estimate', lat=34.3))]           # another cell
+    cs = products.cells(items)
+    assert len(cs) == 2
+    both = next(c for c in cs if len(c['camera_ids']) == 2)
+    assert both['mmi'] == 5.5 and both['sigma'] == pytest.approx(math.hypot(1.0, 0.5), abs=0.01)
+
+
+def test_analyze_is_a_separate_product(tmp_path):
+    """eqcam analyze, after the report: the vibration of the camera with shaking, its table, the survey map linked
+    to it; no arrivals unless asked. The videos are found again by name in another folder"""
+    rng = np.random.default_rng(7)
+    scene = ndimage.gaussian_filter(rng.uniform(0, 255, (H + 40, W + 40)), 2)
+    scene = (255 * (scene - scene.min()) / np.ptp(scene)).astype(np.float32)
+    cmd = ['ffmpeg', '-hide_banner', '-loglevel', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'gray', '-s', f'{W}x{H}',
+           '-r', str(FPS), '-i', '-', '-c:v', 'libx264', '-crf', '12', '-pix_fmt', 'yuv420p', str(tmp_path / 'ring.mp4')]
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE)
+    for k in range(int(16 * FPS)):                              # a camera ringing at 5 Hz from 6 s
+        t = k / FPS
+        cam = 1.5 * np.exp(-0.3 * (t - 6)) * np.sin(2 * np.pi * 5 * (t - 6)) if t >= 6 else 0.0
+        img = ndimage.shift(scene, (cam, 0.6 * cam), order=1)[20:20 + H, 20:20 + W]
+        proc.stdin.write(np.clip(img + rng.normal(0, 1.5, img.shape), 0, 255).astype(np.uint8).tobytes())
+    proc.stdin.close()
+    assert proc.wait() == 0
+    (tmp_path / 'cameras.csv').write_text('camera_id,name,lat,lon,video\nring,Ringing,34.1,-118.2,ring.mp4\n')
+    (tmp_path / 'event.json').write_text(json.dumps(dict(event_id='test', lat=34.0, lon=-118.0)))
+    run = str(tmp_path / 'run')
+    frames.prepare(str(tmp_path / 'cameras.csv'), str(tmp_path), run, str(tmp_path / 'event.json'))
+    report.report(run)
+    assert not os.path.exists(os.path.join(run, 'vibration.html'))          # not part of the report
+    analysis.analyze(run)
+    with open(os.path.join(run, 'vibration.csv')) as f:
+        assert [r['camera_id'] for r in csv.DictReader(f)] == ['ring']
+    assert 'cameras/ring/vibration.png' in open(os.path.join(run, 'map.html')).read()
+    assert not os.path.exists(os.path.join(run, 'arrivals.html'))
+    rows = [dict(camera_id='x', video='/gone/cam1.mp4', shaking_detected=True)]
+    moved = tmp_path / 'moved'
+    moved.mkdir()
+    (moved / 'cam1.mp4').write_bytes(b'')
+    assert analysis.locate_videos(rows, str(moved)) == [] and rows[0]['video'] == str(moved / 'cam1.mp4')
+    assert analysis.locate_videos([dict(camera_id='y', video='/gone/b.mp4', shaking_detected=True)], None) == ['y']
 
 
 def test_map_tags():

@@ -1,6 +1,6 @@
 ---
 name: eqcam
-description: Rapid survey of camera videos after an earthquake - prepare the frames before, during and after the shaking, review them for structural damage, landslides, ground failure, fire, smoke, outages and shaking intensity (with Claude, Gemini or Qwen3-VL through an API, or in this session), and make the table and map. Use when given an event's camera videos (e.g., downloaded by the ShakeAlert/PDL server) or asked to survey or review earthquake camera footage. Also the periodic survey and calibration of the cameras outside events (record their live streams, check quality day and night, measure the mount's resonance, update the camera catalog).
+description: Rapid survey of camera videos after an earthquake - prepare the frames before, during and after the shaking, review them for structural damage, landslides, ground failure, fire, smoke, outages and shaking intensity (with Claude, Gemini or Qwen3-VL through an API, or in this session), and make the survey (table and map) and the products for USGS/SCSN ShakeMap and responders (camera intensities as ShakeMap station data, impacts); on request, the data analysis of the camera motion (vibration) as its own map. Use when given an event's camera videos (e.g., downloaded by the ShakeAlert/PDL server) or asked to survey or review earthquake camera footage. Also the periodic survey and calibration of the cameras outside events (record their live streams, check quality day and night, measure the mount's resonance, update the camera catalog).
 ---
 
 # eqcam: camera survey after an earthquake
@@ -111,31 +111,45 @@ It first blurs the people in the tiles and frames from the `people_boxes` of the
 `cameras/<id>/original/`; on by default, `--no-mask` to skip it and put back the frames as filmed, for internal
 use only; `people_masked` in `survey.json` says whether the run may be published), then writes `survey.csv`,
 `survey.json`, `map.html` (open it in a browser; markers colored by severity, a panel to filter the cameras by tag, and in each popup the tile and
-links to the video online, `video_url`, at the window of the detections) and `map.png`. Tell the user:
+links to the video online, `video_url`, at the window of the detections) and `map.png`: the survey. It also writes
+`products/`, for the shaking-map and response products (USGS, SCSN, CGS):
+- `eqcam_dat.xml`: ShakeMap station data. It holds the intensity estimates (network INTENSITY, with
+  `intensity_stddev`), one per 1 km cell.
+- `intensity.csv` and `intensity.geojson`: every camera's intensity. The upper bounds are checks.
+- `impacts.geojson`: damage, fire, ground failure, outages.
+- `README.txt`.
+
+Tell the user:
 
 - the counts by severity, and every camera of severity 2 or 3: what was detected, where, the confidence, and
   the path of its tile;
 - the cameras that went dark or froze (possible power or network outages) and those without video;
-- that the findings are automated and unverified: a person should look at the tiles before anyone acts on them.
+- the products: how many intensity estimates went to `eqcam_dat.xml`, in how many cells, with their values and
+  standard deviations; the number of upper bounds; the number of cameras in `impacts.geojson`;
+- that the findings are automated and unverified: a person should look at the tiles before anyone acts on them;
+  and that the standard deviations are provisional, until the camera intensities are validated against ShakeMap
+  and DYFI. Do not send the products to anyone yourself: the user decides.
 
-## 4. Vibration (off by default; only when asked)
+## 4. Data analysis (a separate product; only when asked)
 
 `prepare` already gives, at every event, what the survey needs from the camera motion: shaking detected and its
 onset, the image amplitude, the mount's frequency, damping and resonance, whether the motion is impulsive
-(`impulsive_motion`), and a rough stream delay (`stream_delay_rough_s`). The rest is off. Run the vibration
-analysis only when the user asks for the vibration, frequencies or displacements of the cameras or of what they see,
-e.g. a tower or building swaying in view in a large event (not for the rapid survey: it decodes the videos again,
-about 5 s per camera):
+(`impulsive_motion`), and a rough stream delay (`stream_delay_rough_s`). The rest is a separate product, made
+only when the user asks for the vibration, frequencies or displacements of the cameras or of what they see, e.g. a
+tower or building swaying in view in a large event. It can be made at any time after `prepare`, also long after
+the event, as long as the videos are at hand (it decodes them again, about 5 s per camera; `--videos` if they have
+moved):
 
 ```bash
-eqcam report --out runs/<id> --vibration
+eqcam analyze --out runs/<id> [--videos <folder>]
 ```
 
-It writes `vibration.html` (the cameras colored by mount resonance or impulsive motion; in each popup the
+It writes `vibration.csv` (a row per camera), `vibration.html` (the cameras colored by mount resonance or impulsive motion; in each popup the
 figure), and `vibration_summary.png` (the dominant frequencies against the distance; the spectra of the cameras),
 and per camera `cameras/<id>/vibration.png` (the frame with the vibrating objects outlined; the camera's
 displacement against time, spectrum and spectrogram; the objects' displacement relative to the camera and
-spectra), `vibration.json` (the numbers) and `vibration.npz` (the series); `map.html` links them. Tell the user,
+spectra), `vibration.json` (the numbers) and `vibration.npz` (the series); the survey's `map.html`, if made, is
+refreshed to link them. Tell the user,
 per camera, the dominant frequency, whether the mount resonates or the motion is impulsive (`camera.linearity`:
 kicks within a frame, one-sided; free play or video glitches, not a linear mount: its timing and envelope are
 usable, its spectrum and size are not), the roll, and the objects found (where, at which frequency); that
@@ -143,8 +157,8 @@ displacements are in pixels (they depend on the zoom, the distance and the mount
 not amplitudes); and look at a few `vibration.png` before relying on the objects: a patch that a car, a person or
 a light change crosses can still pass the checks.
 
-**Arrivals (frozen).** Only when the user asks for P and S picks or the vibration data, add `--arrivals` (it
-implies `--vibration`; not developed further: the camera motion is the mount's, not the ground's). It picks the P
+**Arrivals (frozen).** Only when the user asks for P and S picks or the vibration data, add `--arrivals` to
+`eqcam analyze` (not developed further: the camera motion is the mount's, not the ground's). It picks the P
 and S arrivals in each camera's motion: `arrivals.html` (the cameras by the quality
 of their picks, "P and S", "S only" or "ambiguous"; per camera `arrivals.png` with the picks and the spectra of
 the noise, P and S windows; `arrivals_summary.png`, S-P against the distance and the stream delays) and the data
@@ -209,7 +223,7 @@ longer usable by day or night or for vibration, a new strongest ambient peak, no
 ambient peak repeated over several clips. Say nothing more when nothing changed.
 
 **e. After each event**, add what it measured (the image amplitude, the mount and its linearity, the stream delay:
-from the S picks with `report --arrivals`, else roughly from the onsets); the event pipeline does it when `CATALOG`
+from the S picks with `analyze --arrivals`, else roughly from the onsets); the event pipeline does it when `CATALOG`
 is set:
 
 ```bash
