@@ -332,12 +332,13 @@ no linear model fit the waveform (at most 11 % of its variance). That camera is 
 every person or group, 0-1000 of the tile) with its findings, at no extra cost, and `eqcam report` pixelates and
 blurs those boxes in the tile and, through the tile layout saved by prepare, in the full frames (Pillow only).
 Masking is on by default; `--no-mask` skips it and puts back the frames of an earlier masking as filmed, for
-internal use only (`people_blurred` is then empty in `survey.json`). The originals stay in
-`cameras/<id>/original/`, and a review after the report (another stage or backend, `--overwrite`) reads them, not
-the blurred tile: the reactions of people are findings, and its boxes replace the earlier ones. The boxes are as
-good as the model's localization: they are padded, and a review that misses a person leaves them visible.
-Qwen3.8-27B boxes people poorly in this schema (beside the people, or missing small ones), so check its masking
-before publishing.
+internal use only. `survey.json` says which: `people_masked` is true only when every camera's boxes were blurred
+in its tile and frames, so a publisher can refuse a run without it (`people_blurred`: the boxes per camera); it
+cannot tell whether the review missed someone. The originals stay in `cameras/<id>/original/`, and a review after
+the report (another stage or backend, `--overwrite`) reads them, not the blurred tile: the reactions of people are
+findings, and its boxes replace the earlier ones. The boxes are as good as the model's localization: they are
+padded, and a review that misses a person leaves them visible. Qwen3.8-27B boxes people poorly in this schema
+(beside the people, or missing small ones), so check its masking before publishing.
 
 `map.html` opens from the disk in a browser (it needs internet for the basemap and Leaflet). Its basemaps are
 USGS The National Map (Topo and Imagery; US only; the default for US events) and CARTO Light (worldwide). It does

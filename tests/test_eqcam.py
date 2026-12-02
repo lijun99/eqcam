@@ -333,6 +333,11 @@ def test_review_escalate_and_report(prepared):
     with open(os.path.join(prepared, 'survey.csv')) as f:
         table = list(csv.DictReader(f))
     assert table[0]['smoke_or_dust'] == 'yes'
+    with open(os.path.join(prepared, 'survey.json')) as f:
+        assert json.load(f)['people_masked'] is True                # the report blurs by default
+    report.report(prepared, mask=False)
+    with open(os.path.join(prepared, 'survey.json')) as f:
+        assert json.load(f)['people_masked'] is False               # not for publishing
 
 
 def test_map_tags():

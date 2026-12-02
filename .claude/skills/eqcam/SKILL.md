@@ -106,8 +106,8 @@ eqcam report --out runs/<id>
 
 It first blurs the people in the tiles and frames from the `people_boxes` of the review (originals kept in
 `cameras/<id>/original/`; on by default, `--no-mask` to skip it and put back the frames as filmed, for internal
-use only), then writes `survey.csv`, `survey.json`, `map.html` (open it
-in a browser; markers colored by severity, a panel to filter the cameras by tag, and in each popup the tile and
+use only; `people_masked` in `survey.json` says whether the run may be published), then writes `survey.csv`,
+`survey.json`, `map.html` (open it in a browser; markers colored by severity, a panel to filter the cameras by tag, and in each popup the tile and
 links to the video online, `video_url`, at the window of the detections) and `map.png`. Tell the user:
 
 - the counts by severity, and every camera of severity 2 or 3: what was detected, where, the confidence, and

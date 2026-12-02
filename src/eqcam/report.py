@@ -116,7 +116,9 @@ def detected(fd):
             if isinstance(fd.get(key), dict) and fd[key].get('present') in ('yes', 'uncertain')]
 
 
-def write_table(rows, event, out):
+def write_table(rows, event, out, people_masked=False):
+    """survey.csv and survey.json; people_masked (in survey.json) tells whoever publishes the run whether the
+    people of every camera's review boxes were blurred in its tile and frames"""
     fields = ['camera_id', 'name', 'lat', 'lon', 'distance_km', 'priority', 'flags', 'shaking_detected', 'onset_s',
               'strong_duration_s', 'shake_amplitude_px', 'peak_image_velocity_px_s', 'permanent_shift_px',
               'changed_fraction_after', 'changed_fraction_latest', 'reviewed_by', 'model', 'review_error',
@@ -150,7 +152,7 @@ def write_table(rows, event, out):
                         **{k: (fd.get(k) or {}).get('present') for k in DETECTIONS})
             w.writerow(['' if vals.get(k) is None else vals[k] for k in fields])
     with open(os.path.join(out, 'survey.json'), 'w') as f:
-        json.dump(dict(event=event, cameras=rows), f, indent=1)
+        json.dump(dict(event=event, people_masked=people_masked, cameras=rows), f, indent=1)
 
 
 FRAME_LABELS = {'before': 'BEFORE', 'peak': 'PEAK', 'after': 'AFTER', 'latest': 'LATEST'}
@@ -396,13 +398,14 @@ def report(out, stages=('final', 'review', 'screen'), mask=True, vibration=False
     else:
         unmask_run(out)
         blurred = {}
+    people_masked = mask and None not in blurred.values()     # None: boxes but frames that could not be mapped
     rows = merge(out, stages)
     for r in rows:
         r['people_blurred'] = blurred.get(r['camera_id'])
     if vibration:
         from .vibration import vibration as analyze_vibration
         analyze_vibration(out, rows, event)
-    write_table(rows, event, out)
+    write_table(rows, event, out, people_masked)
     map_html(rows, event, out)
     map_png(rows, event, out)
     counts = {NAMES[k]: sum(1 for r in rows if r['severity'] == k) for k in NAMES}
@@ -411,4 +414,6 @@ def report(out, stages=('final', 'review', 'screen'), mask=True, vibration=False
         if (r['severity'] or 0) >= 2:
             print(f"  severity {r['severity']} {r['camera_id']}: {r['findings'].get('summary')}")
     print(f'-> {out}/survey.csv, survey.json, map.html, map.png')
+    if not people_masked:
+        print('people not blurred (people_masked false in survey.json): not for publishing')
     return rows
