@@ -20,7 +20,8 @@ videos.csv + videos + event.json
   -> eqcam prepare   motion of each video (image shifts by phase correlation): the stable views between the
                      camera panning, zooming or switching views; the camera vibration (the image jittering back
                      and forth within a view, when the shaking arrives): onset, peak, end; whether the
-                     camera's mount resonates (dominant frequency, ring-down, damping); frames BEFORE /
+                     camera's mount resonates (dominant frequency, ring-down, damping) and whether its motion
+                     is linear or impulsive (kicks); a rough stream delay; frames BEFORE /
                      PEAK SHAKING / AFTER / LATEST in the
                      same view, in a labeled 2 x 2 tile; flags (no video, dark or frozen at the end, camera
                      moved, scene changed, view changes, latest in another view)
@@ -51,7 +52,7 @@ An event, step by step (`eqcam <command> -h` lists every option):
 ```bash
 eqcam prepare --cameras videos.csv --videos <folder> --event event.json --out runs/E
 eqcam review  --out runs/E --backend claude          # or gemini, qwen; see Backends
-eqcam report  --out runs/E [--vibration]             # --vibration: the vibration and arrivals maps and data
+eqcam report  --out runs/E [--vibration]             # --vibration (off by default): the vibration map and figures
 ```
 
 or all at once, with an optional second model on the cameras the first one flags:
@@ -72,7 +73,8 @@ eqcam run --cameras videos.csv --videos <folder> --event event.json --out runs/E
 | `--escalate-model` | run | a second model for the flagged cameras (stage `final`) |
 | `--stages` | report | the stages to take the findings from, in order (final, review, screen) |
 | `--no-mask` | report, run | do not blur the people (blurred by default; undoes an earlier blurring) |
-| `--vibration` | report, run | the vibration and the P and S arrivals, for scientific use |
+| `--vibration` | report, run | off by default, run by hand: the vibration of the cameras and of the objects in view (see [What runs by default](#what-runs-by-default)) |
+| `--arrivals` | report, run | frozen, off by default: the P and S picks in the camera motion and the data export (implies `--vibration`) |
 
 `eqcam validate --out runs/E --stage review` checks findings written by hand or in a Claude Code session. Outside
 events: `eqcam calibrate` and `eqcam record` (see [Calibration](#calibration-before-events)).
@@ -274,8 +276,8 @@ backend. If `eqcam` is not installed in the environment, the skill runs it from 
 - `findings/<stage>/<id>.json`: `{camera_id, stage, reviewed_by, model, reviewed_at, latency_s, usage, error,
   findings}`, and optionally `video_window_s: [start, end]` (s of the video) set by the reviewer
 - `survey.csv`, `survey.json`, `map.html`, `map.png`; with `--vibration`, `vibration.html`, `vibration_summary.png`
-  and per camera `vibration.png`, `vibration.json`, `vibration.npz`; `arrivals.html`, `arrivals_summary.png`,
-  per camera `arrivals.png`, and the data in `vibration_data/` (and `vibration_data.zip`)
+  and per camera `vibration.png`, `vibration.json`, `vibration.npz`; with `--arrivals`, also `arrivals.html`,
+  `arrivals_summary.png`, per camera `arrivals.png`, and the data in `vibration_data/` (and `vibration_data.zip`)
 
 **The image motion is not the ground motion.** It is the ground motion filtered by the camera's mount (a pole, a
 mast, a bracket, the building) and scaled by the zoom. `eqcam prepare` re-decodes the shaking and its ring-down at
@@ -284,12 +286,26 @@ the frame rate of the video and measures the dominant frequency, the fraction of
 or more, or any motion ringing 10 s or more, is flagged `resonant_mount`: the image motion shows the mount more than
 the ground (e.g., a Caltrans pole ringing at 5 Hz for 9 s or more after an M4.2 at 7 km). A broadband, quickly
 damped motion may be closer to the ground shaking (a stiff mount), or come in one-sided kicks from a loose part or
-the video (see the linearity, with `--vibration`). The review estimates the intensity (MMI) only from visible
+the video: `prepare` checks the linearity of the motion (below) when the camera moved 1 px or more, and flags
+`impulsive_motion`; the review is told. With the time of the first frame (`start_utc`), `prepare` also gives a rough
+stream delay, `stream_delay_rough_s`: the onset of the camera vibration minus the predicted S arrival (a few
+seconds off: the onset can be P on a sensitive mount, or another motion). The review estimates the intensity (MMI) only from visible
 effects, by a rubric of what a camera can show at each level: an estimate when it sees such effects, an upper bound
 when the scene could show them (people, hanging objects, trees, water) but shows none, or not constrained; with a
 confidence. The text calls the measured image motion "camera vibration" and keeps "shaking" for the ground shaking.
 
-**Vibration (optional, for scientific use).** `eqcam report --out runs/E --vibration` (or `eqcam run ...
+### What runs by default
+
+What the camera motion is good for was tested against seismic stations (below). What serves the survey runs at
+every event; the rest is off:
+
+| | runs | what |
+|---|---|---|
+| kept | always (`prepare`; `calibrate --events`) | shaking detected, onset, peak, end, image amplitude; mount frequency, damping, resonance; linearity (`impulsive_motion`); rough stream delay; the per-event log of these in the camera catalog |
+| opportunity | off; by hand with `--vibration` | the vibration of the camera and of the objects in its view (a tower or building swaying in a large event); a building camera's mount frequency before and after strong shaking (the catalog's ambient peaks) |
+| stopped (frozen) | off; `--arrivals` | P and S picks, S-P, camera spectra, the data export: kept working, not developed further |
+
+**Vibration (off by default, run by hand).** `eqcam report --out runs/E --vibration` (or `eqcam run ...
 --vibration`) also analyzes the vibration of each camera with shaking and of the objects in its view: the shaking
 and its ring-down are decoded again at the frame rate of the video, 640 px wide; a grid of patches is tracked, an
 affine motion of the camera (shift, roll, scale, shear: the shear takes a rolling shutter) is fitted to them frame
@@ -309,7 +325,8 @@ cameras by their vibration, the figures in the popups) and `vibration_summary.pn
 the distance, the spectra of the cameras); `map.html` links them. Displacements are in pixels: compare frequencies
 and shapes across cameras, not amplitudes. It adds about 5 s per camera.
 
-**P and S arrivals and the data (with `--vibration`).** In each camera's motion (one-frame glitches removed,
+**P and S arrivals and the data (frozen; `--arrivals`).** Off by default and not developed further: the picks are
+uncertain by about 1 s, and the camera spectra are the mounts' (below). In each camera's motion (one-frame glitches removed,
 0.5-12 Hz), the onsets are the sharp rises of the motion energy; P and S are the pair of onsets whose interval
 fits the expected S-P time (Vp 5.7, Vs 3.1 km/s, from the hypocentral distance; down to 25 % shorter, as P starts
 small and is often picked late), with P clear of the noise and S stronger; otherwise S is the strongest onset. Each
@@ -395,12 +412,15 @@ The ambient spectrum gives a linear mount's frequencies and damping, not its gai
 unknown): the gain needs a known input, such as events recorded by a nearby station. It says nothing of a mount
 with free play, whose kicks start only above some acceleration.
 
-`--events` adds what earlier events measured per camera: the mount's frequency and damping in the shaking, and, with
-`report --vibration`, whether the motion was impulsive and the stream delay from the P and S arrivals. Clips and
+`--events` adds what earlier events measured per camera: the image amplitude and peak velocity in the shaking (a log
+for a later calibration against the ground motion at each camera), the mount's frequency, damping and linearity, and
+the stream delay: from the S picks with `report --arrivals`, else from the onsets (`stream_delay_rough_s`, kept when
+between -3 and 60 s; the catalog says which, `stream_delay_source`). The linearity of `report --vibration`, when run,
+replaces that of `prepare`. Clips and
 events accumulate in the catalog folder (`clips/<camera_id>/<clip_id>.json`, `events/<event_id>.json`), and every
 run rebuilds `catalog.json`, `catalog.csv` (one row per camera: uptime, day, twilight and night usable and why not,
-touring, ambient peaks, clips with impulsive ambient motion, mount at events, impulsive at events, median stream
-delay, notes), per camera `calibration/<camera_id>.png` (the ambient spectra of its clips, by light, with the mount
+touring, ambient peaks, clips with impulsive ambient motion, mount at events, impulsive at events, image amplitude
+at events, median stream delay and its source, notes), per camera `calibration/<camera_id>.png` (the ambient spectra of its clips, by light, with the mount
 frequencies of the events) and `changes.json` (cameras new, offline or back online, no longer usable, a new ambient
 peak, impulsive in the shaking). Not yet: the scene inventory (which intensity levels a view can constrain, one
 model call per view), stream delays from burned-in clocks, and `prepare` reading the catalog.

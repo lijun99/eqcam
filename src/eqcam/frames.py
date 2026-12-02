@@ -345,9 +345,11 @@ KICK_MIN_PX = 0.2               # and than this (px of the full frame)
 IMPULSIVE_KICKS_PER_S = 0.3     # impulsive: at least this many kicks per second,
 IMPULSIVE_SKEWNESS = 1.0        # with a one-sided motion (|skewness| at least this)
 IMPULSIVE_KURTOSIS = 8.0        # or heavy tails (kurtosis at least this; 3 for a Gaussian motion)
+LINEARITY_MIN_PX = 1.0          # prepare judges the linearity only of a camera vibration this large (px of the
+                                # full frame): below it, the coarse tracking's glitches pass for kicks
 
 
-def linearity(x, fps):
+def linearity(x, fps, min_kick_px=KICK_MIN_PX):
     """Whether the image motion (n x 2, px of the full frame, high-passed; during the shaking, or ambient) looks
     like the response of a linear mount: a pole or a bracket driven by the ground (or the wind) moves smoothly
     and symmetrically (skewness about 0, kurtosis about 3 for a Gaussian, 1.5 for a sine), and its steps between
@@ -355,7 +357,8 @@ def linearity(x, fps):
     slip, or glitches of the video give kicks (a jump within one frame), a one-sided motion and heavy tails: the
     motion is then not a filtered version of the ground motion, and no linear correction (a calibration of the
     mount's frequency and damping) recovers the ground motion from it. Returns the skewness (of the axis with
-    the larger |skewness|), the larger kurtosis, the kicks (separate runs of large steps) and impulsive"""
+    the larger |skewness|), the larger kurtosis, the kicks (separate runs of large steps) and impulsive; a kick is
+    also at least min_kick_px (px of the full frame; larger for a coarser tracking)"""
     x = np.asarray(x, float)
     n = len(x)
     if n < 2 * fps or not np.isfinite(x).all():
@@ -366,7 +369,7 @@ def linearity(x, fps):
     kurt = (xc ** 4).mean(0) / sd ** 4
     d = np.diff(x, axis=0)
     typical = 1.4826 * np.median(np.abs(d - np.median(d, 0)), 0) + 1e-9
-    big = (np.abs(d) > np.maximum(KICK_FACTOR * typical, KICK_MIN_PX)).any(axis=1)
+    big = (np.abs(d) > np.maximum(KICK_FACTOR * typical, min_kick_px)).any(axis=1)
     kicks = len(runs(ndimage.binary_closing(big, np.ones(3, bool)) | big))       # steps one frame apart: one kick
     k = int(np.argmax(np.abs(skew)))
     per_s = kicks / (n / fps)
@@ -499,6 +502,8 @@ def motion_items(m):
             more = '+' if mount['ringing_to_end'] else ''
             items.append(f"Mount resonance: {mount['frequency_hz']:g} Hz, rings {mount['ring_s']:g}{more} s "
                          f"(motion overstates the shaking)")
+        elif (mount.get('linearity') or {}).get('impulsive'):
+            items.append('Impulsive motion (kicks): timing only, not the ground motion')
         else:
             items.append('No mount resonance: motion closer to the ground shaking')
     if 'shaking_until_a_view_change' in flags:
@@ -534,9 +539,13 @@ def mount_text(mount):
             if mount.get('ring_s') is not None else 'no clear ring-down')
     damping = f", damping about {100 * mount['damping']:.1f} %" if mount.get('damping') is not None else ''
     near = f"{mount['frequency_hz']} Hz ({100 * mount['concentration']:.0f} % of the motion near it)"
+    kicks = linearity_text(mount.get('linearity'))
     if mount['resonant']:
         return (f"The camera's mount resonates: dominant {near}, {ring}{damping}. The image motion shows the mount "
-                f"(pole, mast or building) more than the ground shaking; do not take its size as the intensity.")
+                f"(pole, mast or building) more than the ground shaking; do not take its size as the intensity."
+                + (' ' + kicks if kicks else ''))
+    if kicks:
+        return f"Dominant {near}, {ring}{damping}. {kicks} Do not take its size as the intensity."
     return (f"The image motion is not a mount resonance: dominant {near}, {ring}{damping}; it may be closer to "
             f"the ground shaking (a stiff mount), or come from a loose part or the video (one-sided jumps); its "
             f"size depends on the mount and the zoom.")
@@ -672,12 +681,27 @@ def prepare_camera(cam, videos, outdir, event, motion_fps=15.0, motion_width=320
         ta, tb = max(float(t[a]), float(t[onset]) - 2), min(float(t[b - 1]), float(t[end]) + 15)
         fr = decode_small(video, motion_width, h_small, fps_v, ta, tb - ta)
         if len(fr) > 4 * fps_v:
-            mount = mount_response(image_shifts(fr, 0), fps_v, int(round((float(t[onset]) - ta) * fps_v)),
-                                   max_step=0.1 * motion_width)
+            shifts_v = image_shifts(fr, 0)
+            k0 = int(round((float(t[onset]) - ta) * fps_v))
+            mount = mount_response(shifts_v, fps_v, k0, max_step=0.1 * motion_width)
             if mount:
+                # linear (a pole or bracket driven by the ground), or kicks (free play, glitches): from the
+                # onset to the end of the camera vibration, px of the full frame; tracked at motion_width, coarser
+                # than eqcam.vibration (640 px), hence a larger smallest kick
+                k1 = min(len(fr), int(round((float(t[end]) - ta) * fps_v)) + 1)
+                b_, a_ = signal.butter(2, 0.5, btype='high', fs=fps_v)
+                hp = signal.filtfilt(b_, a_, shifts_v * scale, axis=0) if len(shifts_v) > 15 else shifts_v * scale
+                mount['linearity'] = (linearity(hp[k0:k1], fps_v, min_kick_px=KICK_MIN_PX * 640 / motion_width)
+                                      if m['shake_amplitude_px'] >= LINEARITY_MIN_PX else None)
                 m['mount'] = mount
                 if mount['resonant']:
                     m['flags'].append('resonant_mount')
+                if (mount['linearity'] or {}).get('impulsive'):
+                    m['flags'].append('impulsive_motion')
+        # the stream delay, roughly: the onset of the camera vibration (usually S; P on a sensitive mount, or
+        # another motion) minus the predicted S arrival; only with calm frames before the onset
+        if 'predicted_s_s' in m and sh['calm_before']:
+            m['stream_delay_rough_s'] = round(m['onset_s'] - m['predicted_s_s'], 2)
 
     # the latest frame in the same view as BEFORE (cameras that tour their views come back to it)
     last = picks['after'] if picks['after'] is not None else ref

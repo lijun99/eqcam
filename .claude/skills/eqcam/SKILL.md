@@ -118,10 +118,14 @@ links to the video online, `video_url`, at the window of the detections) and `ma
 - the cameras that went dark or froze (possible power or network outages) and those without video;
 - that the findings are automated and unverified: a person should look at the tiles before anyone acts on them.
 
-## 4. Vibration (optional, for scientific use)
+## 4. Vibration (off by default; only when asked)
 
-Only when the user asks for the vibration, frequencies or displacements of the cameras or of what they see (not
-for the rapid survey: it decodes the videos again, about 5 s per camera):
+`prepare` already gives, at every event, what the survey needs from the camera motion: shaking detected and its
+onset, the image amplitude, the mount's frequency, damping and resonance, whether the motion is impulsive
+(`impulsive_motion`), and a rough stream delay (`stream_delay_rough_s`). The rest is off. Run the vibration
+analysis only when the user asks for the vibration, frequencies or displacements of the cameras or of what they see,
+e.g. a tower or building swaying in view in a large event (not for the rapid survey: it decodes the videos again,
+about 5 s per camera):
 
 ```bash
 eqcam report --out runs/<id> --vibration
@@ -139,7 +143,9 @@ displacements are in pixels (they depend on the zoom, the distance and the mount
 not amplitudes); and look at a few `vibration.png` before relying on the objects: a patch that a car, a person or
 a light change crosses can still pass the checks.
 
-The same step picks the P and S arrivals in each camera's motion: `arrivals.html` (the cameras by the quality
+**Arrivals (frozen).** Only when the user asks for P and S picks or the vibration data, add `--arrivals` (it
+implies `--vibration`; not developed further: the camera motion is the mount's, not the ground's). It picks the P
+and S arrivals in each camera's motion: `arrivals.html` (the cameras by the quality
 of their picks, "P and S", "S only" or "ambiguous"; per camera `arrivals.png` with the picks and the spectra of
 the noise, P and S windows; `arrivals_summary.png`, S-P against the distance and the stream delays) and the data
 for further analysis in `vibration_data/` and `vibration_data.zip` (motion and spectra CSV per camera,
@@ -202,8 +208,9 @@ longer usable by day or night or for vibration, a new strongest ambient peak, no
 `catalog.csv` the counts: cameras usable by day, by night, for vibration; offline at the latest run; with an
 ambient peak repeated over several clips. Say nothing more when nothing changed.
 
-**e. After each event**, add what it measured (the mount in the shaking, and the stream delays with
-`report --vibration`):
+**e. After each event**, add what it measured (the image amplitude, the mount and its linearity, the stream delay:
+from the S picks with `report --arrivals`, else roughly from the onsets); the event pipeline does it when `CATALOG`
+is set:
 
 ```bash
 eqcam calibrate --events runs/<event_id>/run --out calibration/catalog

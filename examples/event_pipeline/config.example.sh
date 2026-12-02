@@ -24,5 +24,8 @@ VIDEO_BASE=
 # (its names can place the distance differently). Empty: the web copy must use the names of $EVENTS.
 VIDEO_WEB=
 
+# The camera catalog (optional): report_all.sh adds each event to it (eqcam calibrate --events). Empty: not added.
+CATALOG=
+
 # Publishing: a copy of the eqcam_events site (scripts/add_event.py, about.html; https://github.com/lijun99/eqcam_events)
 SITE=/path/to/site

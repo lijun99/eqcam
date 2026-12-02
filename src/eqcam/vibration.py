@@ -510,8 +510,9 @@ info.addTo(map);
         f.write(page)
 
 
-def vibration(out, rows, event):
-    """Analyze every camera with shaking (in place: r['vibration']) and write the map and the summary"""
+def vibration(out, rows, event, arrivals=False):
+    """Analyze every camera with shaking (in place: r['vibration']) and write the map and the summary; with
+    arrivals, also pick the P and S arrivals and write the data (eqcam.arrivals; frozen, off by default)"""
     for r in rows:
         try:
             r['vibration'] = analyze_camera(out, r)
@@ -521,7 +522,8 @@ def vibration(out, rows, event):
     done = [r for r in rows if r.get('vibration')]
     summary_png(rows, event, out)
     map_html(rows, event, out)
-    pick_arrivals(out, rows, event)
+    if arrivals:
+        pick_arrivals(out, rows, event)
     print(f'vibration: {len(done)} cameras analyzed, '
           f"{sum(len(r['vibration']['objects']) for r in done)} vibrating objects -> {out}/vibration.html")
     return rows

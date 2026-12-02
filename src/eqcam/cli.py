@@ -90,7 +90,11 @@ def main(argv=None):
     o.add_argument('--no-mask', action='store_true', help='do not blur the people in the tiles and frames '
                    '(blurred by default, from the people_boxes of the review; an earlier blurring is undone)')
     o.add_argument('--vibration', action='store_true', help='also the vibration of the cameras and of the objects in '
-                   'their views, for scientific use: vibration.html, figures per camera (decodes the videos again)')
+                   'their views (vibration.html, figures per camera; decodes the videos again): off by default, run '
+                   'by hand, e.g. for a building or tower swaying in view in a large event')
+    o.add_argument('--arrivals', action='store_true', help='also the P and S picks in the camera motion and the data '
+                   'export (arrivals.html, vibration_data/; implies --vibration). Frozen, off by default: the camera '
+                   'motion is the mount\'s response, not the ground motion')
     c = sub.add_parser('calibrate', help='a catalog of the cameras from clips recorded outside events')
     c.add_argument('--clips', help='the clips (.csv: camera_id, name, lat, lon, video, and optionally start_utc, '
                    'view, clip_id, start_s, end_s, wind_mps)')
@@ -121,7 +125,10 @@ def main(argv=None):
     add_backend_args(a)
     a.add_argument('--no-mask', action='store_true', help='do not blur the people in the tiles and frames '
                    '(blurred by default)')
-    a.add_argument('--vibration', action='store_true', help='also the vibration analysis (vibration.html)')
+    a.add_argument('--vibration', action='store_true', help='also the vibration analysis (vibration.html; off by '
+                   'default)')
+    a.add_argument('--arrivals', action='store_true', help='also the P and S picks and the data export (frozen, off '
+                   'by default; implies --vibration)')
     a.add_argument('--escalate-model', help='a second model for the cameras the first one flags (stage final)')
     args = parser.parse_args(argv)
 
@@ -138,7 +145,7 @@ def main(argv=None):
         print(f'{len(problems)} files with problems' if problems else 'all findings valid')
         sys.exit(1 if problems else 0)
     elif args.command == 'report':
-        report(args.out, args.stages, mask=not args.no_mask, vibration=args.vibration)
+        report(args.out, args.stages, mask=not args.no_mask, vibration=args.vibration, arrivals=args.arrivals)
     elif args.command == 'calibrate':
         from .calibrate import calibrate
         calibrate(args.clips, args.videos, args.out, args.events, args.only, args.streams, args.record, args.wind,
@@ -156,7 +163,7 @@ def main(argv=None):
             review(args.out, backend_from(args, args.escalate_model), 'final', args.workers, args.only, args.stage,
                    args.min_severity, args.overwrite)
             stages.insert(0, 'final')
-        report(args.out, stages, mask=not args.no_mask, vibration=args.vibration)
+        report(args.out, stages, mask=not args.no_mask, vibration=args.vibration, arrivals=args.arrivals)
     return 0
 
 

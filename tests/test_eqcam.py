@@ -92,6 +92,9 @@ def test_prepare_finds_the_shaking_and_the_change(prepared):
     assert 'scene_changed' in cam1['flags'] and cam1['priority'] == 'high'
     assert 'view_changes_s' not in cam1 and any(7.5 < a <= 8.3 for a, _ in cam1['sudden_changes_s'])
     assert 'predicted_p_s' in cam1                            # start_utc and the event are known
+    assert cam1['stream_delay_rough_s'] == round(cam1['onset_s'] - cam1['predicted_s_s'], 2)
+    assert 'linearity' in cam1['mount'] and not cam1['mount']['linearity']['impulsive']   # a smooth shaking
+    assert 'stream_delay_rough_s' not in m['cam2']                # no shaking, no start time
     with Image.open(os.path.join(prepared, cam1['tile'])) as im:
         assert im.size == (1280, 720)
     assert set(cam1['frames']) == {'before', 'peak', 'after', 'latest'}
@@ -617,6 +620,28 @@ def test_vibration_finds_an_object(tmp_path):
     assert os.path.exists(os.path.join(out, 'vibration.html'))
 
 
+def test_catalog_stream_delay_from_onsets():
+    """Without S picks, the stream delay is the median of the onset delays that look like the event (another
+    motion gives a delay far outside the plausible range and is left out)"""
+    events = [dict(event_id=f'ev{k}', cameras=dict(c1=dict(shaking_detected=True, stream_delay_rough_s=d)))
+              for k, d in enumerate([1.0, 2.0, 97.5])]
+    s = calibrate.summarize(dict(camera_id='c1'), [], events)
+    assert s['stream_delay_s'] == dict(median=1.5, n=2, source='onsets')
+    assert s['events'][2]['stream_delay_rough_s'] is None
+
+
+def test_vibration_arrivals_off_by_default(tmp_path, monkeypatch):
+    """The vibration analysis picks the arrivals (frozen) only when asked"""
+    called = []
+    monkeypatch.setattr(vibration, 'pick_arrivals', lambda *a: called.append(a))
+    rows = [dict(camera_id='quiet', lat=34.1, lon=-118.1, shaking_detected=False)]
+    ev = dict(event_id='test', lat=34.05, lon=-118.05)
+    vibration.vibration(str(tmp_path), rows, ev)
+    assert not called and os.path.exists(tmp_path / 'vibration.html')
+    vibration.vibration(str(tmp_path), rows, ev, arrivals=True)
+    assert len(called) == 1
+
+
 def test_arrivals():
     """A weak 8 Hz P and a strong S 3.0 s later (the expected S-P), behind a stream delay: P and S, the delay from
     S, P on time; a one-frame glitch does not count; P 0.7 s late (S-P short): still P and S, noted late; without
@@ -673,8 +698,9 @@ def test_calibrate(tmp_path, monkeypatch):
     os.makedirs(run / 'vibration_data')
     (run / 'event.json').write_text(json.dumps(dict(event_id='ev1', lat=34.0, lon=-118.2, magnitude=4.0)))
     (run / 'metrics.json').write_text(json.dumps([dict(
-        camera_id='c1', name='pole', lat=34.05, lon=-118.25, shaking_detected=True,
-        mount=dict(frequency_hz=4.1, damping=0.02, resonant=True))]))
+        camera_id='c1', name='pole', lat=34.05, lon=-118.25, shaking_detected=True, shake_amplitude_px=3.5,
+        stream_delay_rough_s=3.0, mount=dict(frequency_hz=4.1, damping=0.02, resonant=True,
+                                             linearity=dict(impulsive=False)))]))
     (run / 'vibration_data' / 'cameras.json').write_text(json.dumps([dict(
         camera_id='c1', picks=dict(quality='P and S', delay_p_s=2.0, delay_s_s=2.2))]))
     out = str(tmp_path / 'catalog')
@@ -686,10 +712,12 @@ def test_calibrate(tmp_path, monkeypatch):
     assert c['touring'] is False and c['vibration_usable']
     assert abs(c['ambient']['frequency_hz'] - 4.0) < 0.2
     assert 'an ambient peak' in c['notes'][0]
-    assert c['stream_delay_s'] == dict(median=2.2, n=1) and c['resonant_at_events']
+    assert c['stream_delay_s'] == dict(median=2.2, n=1, source='S picks') and c['resonant_at_events']
+    assert c['impulsive_at_events'] is False and c['events'][0]['shake_amplitude_px'] == 3.5
     assert os.path.exists(os.path.join(out, c['figure']))
     rows = list(csv.DictReader(open(os.path.join(out, 'catalog.csv'))))
     assert rows[0]['ambient_frequency_hz'] == '4.0' and rows[0]['stream_delay_s'] == '2.2'
+    assert rows[0]['amplitude_at_events_px'] == '3.5' and rows[0]['stream_delay_source'] == 'S picks'
     # the periodic cycle: record each stream (here a file, which ffmpeg reads as it would a stream; and one
     # that does not exist), calibrate, and report the changes; then the first camera goes offline
     streams = tmp_path / 'streams.csv'

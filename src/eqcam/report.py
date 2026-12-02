@@ -124,7 +124,8 @@ def write_table(rows, event, out, people_masked=False):
               'changed_fraction_after', 'changed_fraction_latest', 'reviewed_by', 'model', 'review_error',
               'severity', 'confidence', 'camera_status', 'shaking_visible', 'intensity_mmi',
               'mmi_kind', 'mmi_confidence', *DETECTIONS, 'summary',
-              'motion_brief', 'people_blurred', 'vibration_frequency_hz', 'vibration_objects',
+              'motion_brief', 'people_blurred', 'mount_frequency_hz', 'mount_resonant', 'mount_impulsive',
+              'stream_delay_rough_s', 'vibration_frequency_hz', 'vibration_objects',
               'arrival_quality', 'p_arrival_s', 's_arrival_s', 'stream_delay_s',
               'video_start_s', 'video_end_s', 'video_window', 'video_url']
     with open(os.path.join(out, 'survey.csv'), 'w', newline='') as f:
@@ -134,7 +135,10 @@ def write_table(rows, event, out, people_masked=False):
             fd, rec = r['findings'], r['record'] or {}
             win = video_window(r) or (None, None, None)
             vib = r.get('vibration') or {}
+            mount = r.get('mount') or {}
             vals = dict(r, motion_brief='; '.join(items_of(r)),
+                        mount_frequency_hz=mount.get('frequency_hz'), mount_resonant=mount.get('resonant'),
+                        mount_impulsive=(mount.get('linearity') or {}).get('impulsive'),
                         vibration_frequency_hz=(vib.get('camera') or {}).get('frequency_hz'),
                         vibration_objects=len(vib['objects']) if vib else None,
                         arrival_quality=(r.get('arrivals') or {}).get('quality'),
@@ -386,11 +390,13 @@ def map_png(rows, event, out):
     plt.close(fig)
 
 
-def report(out, stages=('final', 'review', 'screen'), mask=True, vibration=False):
+def report(out, stages=('final', 'review', 'screen'), mask=True, vibration=False, arrivals=False):
     """The table and the maps; first the people blurred in the tiles and frames from the boxes of the review
     (eqcam.mask), or with mask False the frames as filmed (an earlier masking undone); with vibration, the
-    vibration of the cameras and of the objects in their views, for scientific use (eqcam.vibration:
-    vibration.html, and the figures linked from the map)"""
+    vibration of the cameras and of the objects in their views (eqcam.vibration: vibration.html, and the figures
+    linked from the map; off by default, run by hand); with arrivals (which implies vibration), the P and S picks
+    in the camera motion and the data (eqcam.arrivals; frozen, off by default: the camera motion is the mount's,
+    not the ground's)"""
     with open(os.path.join(out, 'event.json')) as f:
         event = json.load(f)
     if mask:
@@ -402,9 +408,9 @@ def report(out, stages=('final', 'review', 'screen'), mask=True, vibration=False
     rows = merge(out, stages)
     for r in rows:
         r['people_blurred'] = blurred.get(r['camera_id'])
-    if vibration:
+    if vibration or arrivals:
         from .vibration import vibration as analyze_vibration
-        analyze_vibration(out, rows, event)
+        analyze_vibration(out, rows, event, arrivals=arrivals)
     write_table(rows, event, out, people_masked)
     map_html(rows, event, out)
     map_png(rows, event, out)

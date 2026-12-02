@@ -61,6 +61,7 @@ MIN_PROMINENCE = 4.0                     # a peak: its power at least this many 
 BACKGROUND_HZ = 2.0                      # the width of the running median for the background
 MAX_PEAKS = 4
 SUN_TWILIGHT_DEG = -6.0
+ROUGH_DELAY_S = (-3.0, 60.0)             # s: a stream delay from the onset outside this is another motion
 
 
 # ------------------------------------------------------------------------------------------- the clip
@@ -278,8 +279,9 @@ def calibrate_clip(row, videos):
 # ----------------------------------------------------------------------------------------- the events
 
 def event_record(run):
-    """What an event's run measured per camera: the mount response in the shaking, and the stream delays from
-    the P and S arrivals (report --vibration)"""
+    """What an event's run measured per camera: the image motion in the shaking (amplitude, peak velocity; a log for
+    a calibration against the ground motion at the site, later), the mount response and its linearity, and the
+    stream delay, from the S pick (report --arrivals) or else roughly from the onset (prepare)"""
     event = json.load(open(os.path.join(run, 'event.json'))) if os.path.exists(os.path.join(run, 'event.json')) else {}
     metrics = json.load(open(os.path.join(run, 'metrics.json')))
     picks = {}
@@ -289,11 +291,15 @@ def event_record(run):
     cams = {}
     for m in metrics:
         c = dict(name=m.get('name', ''), lat=m.get('lat'), lon=m.get('lon'), view=m.get('view', ''),
-                 shaking_detected=m.get('shaking_detected'), mount=m.get('mount'))
+                 shaking_detected=m.get('shaking_detected'), mount=m.get('mount'),
+                 **{k: m.get(k) for k in ('onset_s', 'shake_amplitude_px', 'peak_image_velocity_px_s',
+                                          'stream_delay_rough_s', 'width', 'height') if m.get(k) is not None})
         if event.get('lat') is not None and m.get('lat') is not None:
             c['distance_km'] = round(distance_km(event['lat'], event['lon'], m['lat'], m['lon']), 1)
+        if (m.get('mount') or {}).get('linearity'):  # prepare: linear mount, or impulsive
+            c['linearity'] = m['mount']['linearity']
         vpath = os.path.join(run, 'cameras', m['camera_id'], 'vibration.json')
-        if os.path.exists(vpath):                     # report --vibration: linear mount, or impulsive
+        if os.path.exists(vpath):                     # report --vibration (finer tracking) takes precedence
             lin = (json.load(open(vpath)).get('camera') or {}).get('linearity')
             if lin:
                 c['linearity'] = lin
@@ -378,14 +384,22 @@ def summarize(cam, clips, events):
         c = e['cameras'].get(cam['camera_id'])
         if c:
             mount = c.get('mount') or {}
+            rough = c.get('stream_delay_rough_s')
             ev.append(dict(event_id=e['event_id'], magnitude=e.get('magnitude'), distance_km=c.get('distance_km'),
                            shaking_detected=c.get('shaking_detected'), mount_frequency_hz=mount.get('frequency_hz'),
                            mount_damping=mount.get('damping'), resonant=mount.get('resonant'),
                            impulsive=(c.get('linearity') or {}).get('impulsive'),
-                           arrival_quality=c.get('arrival_quality'), stream_delay_s=c.get('stream_delay_s')))
+                           shake_amplitude_px=c.get('shake_amplitude_px'),
+                           peak_image_velocity_px_s=c.get('peak_image_velocity_px_s'),
+                           arrival_quality=c.get('arrival_quality'), stream_delay_s=c.get('stream_delay_s'),
+                           stream_delay_rough_s=rough if rough is not None and ROUGH_DELAY_S[0] <= rough
+                           <= ROUGH_DELAY_S[1] else None))
     s['events'] = ev
     delays = [e['stream_delay_s'] for e in ev if e.get('stream_delay_s') is not None]
-    s['stream_delay_s'] = dict(median=_median(delays), n=len(delays)) if delays else None
+    source = 'S picks'
+    if not delays:                                   # the onsets: a few s off, but there at every event
+        delays, source = [e['stream_delay_rough_s'] for e in ev if e.get('stream_delay_rough_s') is not None], 'onsets'
+    s['stream_delay_s'] = dict(median=_median(delays), n=len(delays), source=source) if delays else None
     s['resonant_at_events'] = any(e.get('resonant') for e in ev) if ev else None
     s['impulsive_at_events'] = any(e.get('impulsive') for e in ev) if ev else None
     notes = []
@@ -414,7 +428,8 @@ CSV_FIELDS = ['camera_id', 'name', 'lat', 'lon', 'clips', 'uptime', 'latest_clip
               'night_problems', 'touring', 'calm_jitter_px', 'vibration_usable', 'vibration_problems',
               'ambient_frequency_hz', 'ambient_peaks_hz', 'ambient_damping', 'ambient_rms_px',
               'ambient_impulsive_clips', 'events', 'resonant_at_events', 'impulsive_at_events',
-              'mount_frequency_at_events_hz', 'stream_delay_s', 'notes']
+              'mount_frequency_at_events_hz', 'amplitude_at_events_px', 'stream_delay_s', 'stream_delay_source',
+              'notes']
 
 
 def csv_row(s):
@@ -434,7 +449,10 @@ def csv_row(s):
                 resonant_at_events=s['resonant_at_events'], impulsive_at_events=s['impulsive_at_events'],
                 mount_frequency_at_events_hz=' '.join(str(e['mount_frequency_hz']) for e in s['events']
                                                       if e.get('mount_frequency_hz')),
-                stream_delay_s=(s['stream_delay_s'] or {}).get('median'), notes='; '.join(s['notes']))
+                amplitude_at_events_px=' '.join(str(e['shake_amplitude_px']) for e in s['events']
+                                                if e.get('shake_amplitude_px') is not None),
+                stream_delay_s=(s['stream_delay_s'] or {}).get('median'),
+                stream_delay_source=(s['stream_delay_s'] or {}).get('source'), notes='; '.join(s['notes']))
 
 
 def plot_camera(s, clips, path):
