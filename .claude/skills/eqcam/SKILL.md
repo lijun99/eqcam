@@ -61,6 +61,9 @@ eqcam review --out runs/<id> --backend qwen --base-url http://<gpu-host>:8000/v1
 eqcam review --out runs/<id> --backend qwen --model Qwen/Qwen3.8-27B --thinking xhigh   # reasons first: slower, more careful
 ```
 
+Qwen's own people_boxes are poor (beside the people, small ones missed): check its masking before publishing,
+or add `--people-pass` (the people located on each full frame; off by default, a busy frame can take a minute).
+
 **b. In this session** (no API key, testing, or a few cameras). Read the instructions once:
 `SYSTEM_PROMPT` and `FINDINGS_SCHEMA` in `src/eqcam/schema.py`. Then for each task in `tasks.json` with a tile,
 high priority first:

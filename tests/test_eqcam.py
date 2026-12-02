@@ -237,6 +237,8 @@ class StandIn(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         StandIn.received.append(body)
         content = json.dumps(example_findings(3))
+        if 'response_format' not in body:                 # the grounding call of the people pass
+            content = '```json\n[{"bbox_2d": [100, 200, 300, 400], "label": "person"}]\n```'
         if StandIn.truncate > 0:
             StandIn.truncate -= 1
             choice = {'message': {'content': content[:40]}, 'finish_reason': 'length'}
@@ -279,6 +281,89 @@ def test_qwen_thinking():
     assert backends.QwenBackend(thinking='low', max_tokens=8000).request(b'', '')['max_tokens'] == 8000
     with pytest.raises(ValueError):
         backends.QwenBackend(thinking='high')
+
+
+def test_qwen_people():
+    """The people pass: Qwen's grounding format on a full frame, greedy and without thinking, even when the review
+    thinks; answers cut off or wrapped in a fence are read"""
+    server = HTTPServer(('127.0.0.1', 0), StandIn)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        b = backends.QwenBackend(base_url=f'http://127.0.0.1:{server.server_port}/v1', thinking='xhigh')
+        p = b.people(b'\xff\xd8jpeg')
+        body = StandIn.received[-1]
+        StandIn.truncate = 1
+        cut = b.people(b'\xff\xd8jpeg')
+    finally:
+        server.shutdown()
+    assert p.error is None and p.boxes == [(100, 200, 300, 400)] and p.usage['output_tokens'] == 250
+    assert 'response_format' not in body and body['temperature'] == 0 and 'reasoning_effort' not in body
+    assert body['chat_template_kwargs'] == {'enable_thinking': False} and 'bbox_2d' in body['messages'][0]['content'][1]['text']
+    assert cut.boxes == [] and 'cut off' in cut.error
+    assert backends.parse_bbox_2d('[{"bbox_2d": [300, 400, 100, 1200]}, {"bbox_2d": [5, 5, 5, 9]}, {"bbox_2d": [1, 2,') \
+        == [(100, 400, 300, 1000)]                                     # sorted, clipped; empty and cut ones skipped
+    assert not backends.QwenBackend().people_pass and backends.QwenBackend(people_pass=True).people_pass   # opt-in
+    people = [(10, 10, 30, 60), (500, 500, 520, 560), (700, 100, 720, 150)]
+    row = [(100 + 12 * k, 300 + 2 * k, 110 + 12 * k, 312 + 2 * k) for k in range(40)]      # a loop along a line
+    assert backends.drop_loops(people[:2] + row + people[2:]) == (people, 40)
+    assert backends.drop_loops(people + [(5, 5, 9, 9)] * 8) == (people, 8)                    # the same box again
+    assert backends.drop_loops(people + row[:5]) == (people + row[:5], 0)                     # too short a run
+
+
+def test_people_pass(prepared, tmp_path):
+    """The boxes of each full frame, mapped onto the tile, replace the review's; where a frame's call failed, the
+    review's boxes over that frame are kept"""
+    out = str(tmp_path / 'run')
+    shutil.copytree(prepared, out)
+    m = metrics_of(out)['cam1']
+    layout = m['tile_layout']
+    with Image.open(os.path.join(out, m['tile'])) as im:
+        size = im.size
+    assert review.frame_to_tile((0, 0, 1000, 1000), [640, 0, 640, 360], (1280, 720)) == \
+        dict(x_min=500, y_min=0, x_max=1000, y_max=500)
+    assert review.frame_to_tile((100, 100, 200, 200), [0, 0, 640, 360], (1280, 720)) == \
+        dict(x_min=50, y_min=50, x_max=100, y_max=100)
+
+    class Grounding(FakeBackend):
+        people_pass = True
+        fail = ()
+
+        def review(self, image, text):
+            r = super().review(image, text)
+            r.findings['people_boxes'] = [{'x_min': 10, 'y_min': 10, 'x_max': 20, 'y_max': 20},     # upper left
+                                          {'x_min': 990, 'y_min': 990, 'x_max': 999, 'y_max': 999}]  # lower right
+            return r
+
+        def people(self, image):
+            assert image[:2] == b'\xff\xd8'
+            if self.fail and image == self.fail:
+                return backends.People([], {}, 'URLError: down')
+            return backends.People([(400, 400, 600, 600)], {'input_tokens': 7, 'output_tokens': 3})
+    rec = review.review(out, Grounding(1), stage='people', only=['cam1'], workers=1)[0]
+    n = len(m['frames'])
+    boxes = rec['findings']['people_boxes']
+    assert len(boxes) == n and rec['people_pass']['boxes_per_frame'] == {k: 1 for k in m['frames']}
+    assert rec['usage']['input_tokens'] == 10 + 7 * n and rec['people_pass']['errors'] is None
+    assert len(rec['people_pass']['review_boxes']) == 2 and review.validate_stage(out, 'people') == {}
+    for key, place in layout.items():                                   # one box in the middle of each frame
+        assert sum(review.in_frame(b, place, size) for b in boxes) == 1
+    first = min(layout, key=lambda k: (layout[k][1], layout[k][0]))     # the frame in the upper left
+    with open(os.path.join(out, m['frames'][first]['file']), 'rb') as f:
+        Grounding.fail = f.read()
+    rec = review.review(out, Grounding(1), stage='people', only=['cam1'], workers=1, overwrite=True)[0]
+    assert rec['people_pass']['errors'] == {first: 'URLError: down'}
+    assert {'x_min': 10, 'y_min': 10, 'x_max': 20, 'y_max': 20} in rec['findings']['people_boxes']
+    assert {'x_min': 990, 'y_min': 990, 'x_max': 999, 'y_max': 999} not in rec['findings']['people_boxes']
+    assert len(rec['findings']['people_boxes']) == n                    # n - 1 from the frames, 1 kept
+    meta = os.path.join(out, 'metrics.json')                            # an older run, without the tile layout
+    with open(meta) as f:
+        metrics = json.load(f)
+    for x in metrics:
+        x.pop('tile_layout', None)
+    with open(meta, 'w') as f:
+        json.dump(metrics, f)
+    rec = review.review(out, Grounding(1), stage='people', only=['cam1'], workers=1, overwrite=True)[0]
+    assert 'no tile layout' in rec['people_pass']['error'] and len(rec['findings']['people_boxes']) == 2
 
 
 def test_qwen_cutoff_retry():

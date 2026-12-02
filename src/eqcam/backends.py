@@ -4,7 +4,7 @@ findings as a dict following eqcam.schema.FINDINGS_SCHEMA
   claude   Claude through the Anthropic API, or through Google Vertex AI (platform="vertex")
   gemini   Gemini through Google Vertex AI
   qwen     Qwen3-VL, Qwen3.5+ (or another open model) behind an OpenAI-compatible server, e.g., vLLM;
-           thinking off or at a reasoning effort
+           thinking off or at a reasoning effort; optionally the people boxed again on each full frame
 
 The SDKs are imported only by the backend that needs them (pip install "eqcam[claude]", "eqcam[gemini]").
 """
@@ -28,6 +28,58 @@ class Result:
     usage: dict = field(default_factory=dict)
     error: str | None = None
     raw: str = ''
+
+
+PEOPLE_PROMPT = ('Locate every person in the image, including small, distant and partly hidden people. Output a JSON '
+                 'list: [{"bbox_2d": [x1, y1, x2, y2], "label": "person"}, ...], or [] if there are none.')
+BBOX_2D = re.compile(r'"bbox_2d"\s*:\s*\[\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\]')
+
+
+def parse_bbox_2d(text):
+    """The boxes (x0, y0, x1, y1), 0-1000 of the image, in Qwen's grounding answer; also those of an answer cut
+    off midway; clipped to the image, empty ones skipped"""
+    boxes = []
+    for m in BBOX_2D.finditer(re.sub(r'<think>.*?</think>', '', text, flags=re.S)):
+        try:
+            x0, y0, x1, y1 = (min(1000.0, max(0.0, float(v))) for v in m.groups())
+        except ValueError:
+            continue
+        x0, x1 = sorted((x0, x1))
+        y0, y1 = sorted((y0, y1))
+        if x1 > x0 and y1 > y0:
+            boxes.append((x0, y0, x1, y1))
+    return boxes
+
+
+def drop_loops(boxes, run=6, tol=3.0):
+    """The boxes without the runs of at least run consecutive ones of the same size stepping by the same offset
+    (within tol, 0-1000): a model looping on a pattern (a row of boxes along a line or the same box over and
+    over), not people; and the number dropped"""
+    def same(a, b):
+        return all(abs(u - v) <= tol for u, v in zip(a, b))
+
+    keep, k, dropped = [], 0, 0
+    while k < len(boxes):
+        j = k + 1
+        size = lambda b: (b[2] - b[0], b[3] - b[1])               # noqa: E731
+        step = lambda a, b: (b[0] - a[0], b[1] - a[1])            # noqa: E731
+        while j < len(boxes) and same(size(boxes[j]), size(boxes[k])) and \
+                (j == k + 1 or same(step(boxes[j - 1], boxes[j]), step(boxes[k], boxes[k + 1]))):
+            j += 1
+        if j - k >= run:
+            dropped += j - k
+        else:
+            keep += boxes[k:j]
+        k = j
+    return keep, dropped
+
+
+@dataclass
+class People:
+    """The people located in one image: boxes (x0, y0, x1, y1), 0-1000 of the image"""
+    boxes: list
+    usage: dict = field(default_factory=dict)
+    error: str | None = None
 
 
 def parse_findings(text):
@@ -207,17 +259,24 @@ class QwenBackend:
     sampling for thinking (temperature 1.0, top_p 0.95, top_k 20) instead of greedy decoding. The reasoning counts
     toward max_tokens: by default 2048 without thinking and 16384 with it, and the timeout 300 s and 900 s.
     A sampled answer can loop until max_tokens; with thinking, such a cut-off answer is asked again up to
-    cutoff_retries times (greedy decoding without thinking would repeat it)."""
+    cutoff_retries times (greedy decoding without thinking would repeat it).
+
+    people_pass (off by default): Qwen boxes people poorly inside the findings (beside them on the tile, missing
+    small ones) but closely in its own grounding format (bbox_2d) on a full frame; with it, eqcam.review asks
+    people() on each full frame and uses those boxes for masking. Off because on busy frames the grounding answer
+    can loop (a row of boxes) until max_tokens: such loops are dropped and the review's boxes kept for that frame,
+    but they cost about a minute each."""
 
     name = 'qwen'
     THINKING = ('off', 'low', 'medium', 'xhigh')
+    people_max_tokens = 2048            # about 80 people a frame; a looping answer stops sooner
 
     def __init__(self, model='Qwen/Qwen3-VL-8B-Instruct', base_url=None, api_key=None, thinking='off',
-                 max_tokens=None, timeout=None, tries=4, cutoff_retries=1):
+                 max_tokens=None, timeout=None, tries=4, cutoff_retries=1, people_pass=False):
         if thinking not in self.THINKING:
             raise ValueError(f'thinking must be one of {", ".join(self.THINKING)}, not {thinking!r}')
         think = thinking != 'off'
-        self.model, self.thinking, self.tries = model, thinking, tries
+        self.model, self.thinking, self.tries, self.people_pass = model, thinking, tries, people_pass
         self.cutoff_retries = cutoff_retries if think else 0
         self.max_tokens = max_tokens or (16384 if think else 2048)
         self.timeout = timeout or (900.0 if think else 300.0)
@@ -241,24 +300,53 @@ class QwenBackend:
                                 'json_schema': {'name': 'findings', 'schema': FINDINGS_SCHEMA, 'strict': True}},
         }
 
-    def review(self, image, text):
-        body = json.dumps(self.request(image, text)).encode()
+    def post(self, body):
+        """The chat completions answer to body, retrying transient errors"""
+        data = json.dumps(body).encode()
         headers = {'Content-Type': 'application/json'}
         if self.api_key:
             headers['Authorization'] = f'Bearer {self.api_key}'
 
         def call():
-            req = urllib.request.Request(f'{self.url}/chat/completions', data=body, headers=headers)
+            req = urllib.request.Request(f'{self.url}/chat/completions', data=data, headers=headers)
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 return json.load(resp)
 
         def retryable(err):
             return (isinstance(err, urllib.error.HTTPError) and err.code in (429, 500, 502, 503, 504)) or \
                 isinstance(err, (urllib.error.URLError, TimeoutError)) and not isinstance(err, urllib.error.HTTPError)
+        return with_retries(call, self.tries, retryable=retryable)
+
+    def people_request(self, image):
+        """The body of the grounding call: Qwen's own format, free text, greedy and without thinking"""
+        data_url = 'data:image/jpeg;base64,' + base64.standard_b64encode(image).decode()
+        return {'model': self.model, 'max_tokens': self.people_max_tokens, 'temperature': 0,
+                'chat_template_kwargs': {'enable_thinking': False},
+                'messages': [{'role': 'user', 'content': [{'type': 'image_url', 'image_url': {'url': data_url}},
+                                                          {'type': 'text', 'text': PEOPLE_PROMPT}]}]}
+
+    def people(self, image):
+        """The people in one image (a full frame) as People; an answer cut off at max_tokens or looping keeps the
+        boxes before the cut and outside the loop and says so in the error (people may be missing)"""
+        try:
+            out = self.post(self.people_request(image))
+        except Exception as err:                              # noqa: BLE001 - recorded with the camera
+            return People([], {}, f'{type(err).__name__}: {err}')
+        used = out.get('usage') or {}
+        usage = dict(input_tokens=used.get('prompt_tokens') or 0, output_tokens=used.get('completion_tokens') or 0)
+        choice = out['choices'][0]
+        boxes, looped = drop_loops(parse_bbox_2d(choice['message'].get('content') or ''))
+        problems = [f'a loop of {looped} repeated boxes dropped'] if looped else []
+        if choice.get('finish_reason') == 'length':
+            problems.append(f'cut off at max_tokens={self.people_max_tokens}')
+        return People(boxes, usage, '; '.join(problems) or None)
+
+    def review(self, image, text):
+        body = self.request(image, text)
         usage = dict(input_tokens=0, output_tokens=0)          # summed over the tries
         for attempt in range(1 + self.cutoff_retries):
             try:
-                out = with_retries(call, self.tries, retryable=retryable)
+                out = self.post(body)
             except Exception as err:                          # noqa: BLE001 - recorded with the camera
                 return Result(None, self.model, usage if attempt else {}, f'{type(err).__name__}: {err}')
             used = out.get('usage') or {}

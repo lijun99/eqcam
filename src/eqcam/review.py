@@ -7,13 +7,19 @@ records by hand (reviewed_by "claude-code"); eqcam validate checks them.
 
 A second stage reviews only the cameras the first one flagged (escalate_from), e.g., a cheap model on every
 camera, then a stronger one on those of severity 2 or more or of low confidence.
+
+A backend with people_pass (qwen) also locates the people on each full frame (backend.people); those boxes,
+mapped onto the tile, replace the review's people_boxes, and the record says how in people_pass.
 """
 
 import datetime as dt
 import json
+import math
 import os
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from PIL import Image
 
 from .schema import user_text, validate
 
@@ -63,15 +69,88 @@ def select_tasks(out, stage, only=None, escalate_from=None, min_severity=2, over
     return tasks
 
 
-def review_one(backend, out, stage, task):
+def frame_to_tile(box, place, tile_size):
+    """A box (x0, y0, x1, y1), 0-1000 of a frame placed at place = [x0, y0, width, height] in the tile (pixels), as
+    a people box 0-1000 of the tile, widened to whole units"""
+    px, py, pw, ph = place
+    w, h = tile_size
+    x0, y0, x1, y1 = ((px + box[0] * pw / 1000) * 1000 / w, (py + box[1] * ph / 1000) * 1000 / h,
+                      (px + box[2] * pw / 1000) * 1000 / w, (py + box[3] * ph / 1000) * 1000 / h)
+    return dict(x_min=max(0, math.floor(x0)), y_min=max(0, math.floor(y0)),
+                x_max=min(1000, math.ceil(x1)), y_max=min(1000, math.ceil(y1)))
+
+
+def in_frame(box, place, tile_size):
+    """Whether a people box (0-1000 of the tile) overlaps the frame placed at place in the tile"""
+    px, py, pw, ph = place
+    w, h = tile_size
+    try:
+        x0, y0, x1, y1 = (float(box[k]) for k in ('x_min', 'y_min', 'x_max', 'y_max'))
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (min(x0, x1) * w / 1000 < px + pw and max(x0, x1) * w / 1000 > px and
+            min(y0, y1) * h / 1000 < py + ph and max(y0, y1) * h / 1000 > py)
+
+
+def people_pass(backend, out, task, layout, findings):
+    """Locate the people on each full frame (backend.people, in parallel) and put their boxes, mapped onto the
+    tile, in findings['people_boxes'] in place of the review's; in a frame whose call failed or was cut off, the
+    review's boxes over that frame are kept too. The summary for the record."""
+    frames = task.get('frames') or {}
+    if not frames or not layout or any(k not in layout for k in frames):
+        return dict(error='no tile layout (a run prepared by an older eqcam): the review\'s people_boxes kept')
+    with Image.open(unmasked(out, task['tile'])) as im:
+        size = im.size
+
+    def locate(key):
+        with open(unmasked(out, frames[key]['file']), 'rb') as f:   # the frame as filmed
+            return backend.people(f.read())
+    t0 = time.monotonic()
+    with ThreadPoolExecutor(max_workers=len(frames)) as pool:
+        found = dict(zip(frames, pool.map(locate, frames)))
+    review_boxes = findings.get('people_boxes') or []
+    boxes, errors = [], {}
+    for key, people in found.items():
+        boxes += [frame_to_tile(b, layout[key], size) for b in people.boxes]
+        if people.error:
+            errors[key] = people.error
+            boxes += [b for b in review_boxes if in_frame(b, layout[key], size) and b not in boxes]
+    findings['people_boxes'] = boxes
+    return dict(model=getattr(backend, 'model', None), latency_s=round(time.monotonic() - t0, 2),
+                usage=dict(input_tokens=sum(p.usage.get('input_tokens', 0) for p in found.values()),
+                           output_tokens=sum(p.usage.get('output_tokens', 0) for p in found.values())),
+                boxes_per_frame={k: len(p.boxes) for k, p in found.items()}, errors=errors or None,
+                review_boxes=review_boxes)
+
+
+def people_status(passed, findings):
+    """One line on the people pass of a camera"""
+    if passed.get('error'):
+        return passed['error']
+    line = f"{len(findings.get('people_boxes') or [])} boxes from the frames"
+    if passed.get('errors'):
+        problems = '; '.join(sorted(set(passed['errors'].values())))
+        line += f"; the review's boxes also kept in {', '.join(passed['errors'])} ({problems})"
+    return line
+
+
+def review_one(backend, out, stage, task, layout=None):
     with open(unmasked(out, task['tile']), 'rb') as f:              # not the blurred tile
         image = f.read()
     t0 = time.monotonic()
     result = backend.review(image, user_text(task))
+    usage = dict(result.usage or {})
+    passed = None
+    if result.findings is not None and getattr(backend, 'people_pass', False):
+        passed = people_pass(backend, out, task, layout, result.findings)
+        for k, v in (passed.get('usage') or {}).items():           # the cost of the camera, both calls
+            usage[k] = (usage.get(k) or 0) + v
     record = dict(camera_id=task['camera_id'], stage=stage, reviewed_by=backend.name, model=result.model,
                   reviewed_at=dt.datetime.now(dt.timezone.utc).isoformat(timespec='seconds'),
-                  latency_s=round(time.monotonic() - t0, 2), usage=result.usage, error=result.error,
+                  latency_s=round(time.monotonic() - t0, 2), usage=usage, error=result.error,
                   findings=result.findings)
+    if passed is not None:
+        record['people_pass'] = passed
     if result.error and result.raw:
         record['raw'] = result.raw[:4000]
     path = findings_path(out, stage, task['camera_id'])
@@ -85,10 +164,15 @@ def review(out, backend, stage='review', workers=8, only=None, escalate_from=Non
            overwrite=False):
     """Review the cameras of OUT/tasks.json (high priority first) with backend; returns the records"""
     tasks = select_tasks(out, stage, only, escalate_from, min_severity, overwrite)
-    print(f'{len(tasks)} cameras to review with {backend.name} ({getattr(backend, "model", "")}), stage {stage}')
+    print(f'{len(tasks)} cameras to review with {backend.name} ({getattr(backend, "model", "")}), stage {stage}'
+          + ('; the people located on each full frame' if getattr(backend, 'people_pass', False) else ''))
+    layouts = {}
+    if getattr(backend, 'people_pass', False) and os.path.exists(os.path.join(out, 'metrics.json')):
+        with open(os.path.join(out, 'metrics.json')) as f:
+            layouts = {m['camera_id']: m.get('tile_layout') for m in json.load(f)}
     records, t0 = [], time.monotonic()
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = {pool.submit(review_one, backend, out, stage, t): t for t in tasks}
+        futures = {pool.submit(review_one, backend, out, stage, t, layouts.get(t['camera_id'])): t for t in tasks}
         for k, future in enumerate(as_completed(futures), 1):
             task = futures[future]
             try:
@@ -99,6 +183,8 @@ def review(out, backend, stage='review', workers=8, only=None, escalate_from=Non
             records.append(r)
             fd = r.get('findings') or {}
             status = f"error: {r['error']}" if r.get('error') else f"severity {fd.get('severity')}: {fd.get('summary')}"
+            if r.get('people_pass'):
+                status += ' [people: ' + people_status(r['people_pass'], fd) + ']'
             print(f"[{k}/{len(tasks)}] {r['camera_id']}: {status}")
     tokens_in = sum((r.get('usage') or {}).get('input_tokens') or 0 for r in records)
     tokens_out = sum((r.get('usage') or {}).get('output_tokens') or 0 for r in records)

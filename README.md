@@ -184,7 +184,7 @@ results published as a static site), see [examples/event_pipeline](examples/even
 |---|---|---|
 | `claude` | `claude-opus-5-5` | Anthropic API: `ANTHROPIC_API_KEY` (or an `ant auth login` profile). Vertex AI: `--platform vertex --project P [--region global]`, Google Application Default Credentials. `--effort low/medium/high` |
 | `gemini` | `gemini-2.5-flash` | Vertex AI: `--project P [--location global]`, Application Default Credentials. Check the current Gemini model names |
-| `qwen` | `Qwen/Qwen3-VL-8B-Instruct` | an OpenAI-compatible server with guided JSON decoding, e.g., `vllm serve Qwen/Qwen3-VL-8B-Instruct`; `--base-url` or `EQCAM_QWEN_URL`, optional `EQCAM_QWEN_API_KEY`. `--thinking off/low/medium/xhigh` for the models that reason (Qwen3.5 and later, served with `--reasoning-parser qwen3`): off (default) answers directly; the others think first at that effort, with Qwen's sampling for thinking and room for the reasoning (16k tokens, 900 s) |
+| `qwen` | `Qwen/Qwen3-VL-8B-Instruct` | an OpenAI-compatible server with guided JSON decoding, e.g., `vllm serve Qwen/Qwen3-VL-8B-Instruct`; `--base-url` or `EQCAM_QWEN_URL`, optional `EQCAM_QWEN_API_KEY`. `--thinking off/low/medium/xhigh` for the models that reason (Qwen3.5 and later, served with `--reasoning-parser qwen3`): off (default) answers directly; the others think first at that effort, with Qwen's sampling for thinking and room for the reasoning (16k tokens, 900 s). `--people-pass` also locates the people on each full frame for the masking (off by default; see below) |
 
 All backends get the same instructions and JSON schema (`src/eqcam/schema.py`), and their findings are checked
 against it. On the Anthropic API, refusals by Claude Opus 5.5 (and the other models that support it) fall back
@@ -197,9 +197,14 @@ six cameras of a M4.2 event, Qwen3.8-27B (bf16, tensor parallel on four 96 GB GP
 550 tokens with thinking off, and 30-130 s and 2-9k tokens at `xhigh`. At `xhigh` it followed the intensity rules
 (an upper bound when the scene could show effects but shows none, the mount's resonance left out), and its
 severities matched Claude Opus 5.5 on 3 to 6 of the six cameras from one run to the next (sampled, so they vary:
-severity 0 or 1 where only the camera shook); with thinking off it matched two, missing visible shaking. In a
-street view it described the people but put their people_boxes beside them, and it missed small pedestrians at
-night; its own grounding format (bbox_2d) on the full frames boxed them closely.
+severity 0 or 1 where only the camera shook); with thinking off it matched two, missing visible shaking. On one
+GPU the six cameras, reviewed in parallel, took 20-30 s each with thinking off and 1-7 min at `xhigh` (6-7 min in
+all). In a street view it described the people but put their people_boxes beside them, and it missed small
+pedestrians at night. Its own grounding format (bbox_2d) on the full frames boxes them closely: `--people-pass`
+asks it on each frame (thinking off, a few seconds a frame) and uses those boxes for the masking, keeping the
+review's boxes in a frame whose call failed. It is off by default: on busy frames (a street at night with
+encampments) the answer looped, a row of boxes along a line until the token limit; such runs are dropped, but each
+costs about a minute, and the pass also boxed a few non-people (a figure on a billboard).
 
 Serve the model with compact JSON, e.g., vLLM's `--structured-outputs-config '{"backend": "xgrammar",
 "disable_any_whitespace": true}'`. JSON allows any whitespace between its tokens, and with sampling (thinking) the
@@ -338,7 +343,7 @@ cannot tell whether the review missed someone. The originals stay in `cameras/<i
 the report (another stage or backend, `--overwrite`) reads them, not the blurred tile: the reactions of people are
 findings, and its boxes replace the earlier ones. The boxes are as good as the model's localization: they are
 padded, and a review that misses a person leaves them visible. Qwen3.8-27B boxes people poorly in this schema
-(beside the people, or missing small ones), so check its masking before publishing.
+(beside the people, or missing small ones), so check its masking before publishing, or use `--people-pass`.
 
 `map.html` opens from the disk in a browser (it needs internet for the basemap and Leaflet). Its basemaps are
 USGS The National Map (Topo and Imagery; US only; the default for US events) and CARTO Light (worldwide). It does
